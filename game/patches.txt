@@ -75,3 +75,7 @@
 0x003d0cbc 0x409dfde4 guard extern int ppu_solo_sortie(void); if (ppu_solo_sortie()) {}
 0x003d05d4 0x2b970001 guard extern int ppu_solo_sortie(void); if (ppu_solo_sortie()) ppu_setcrf_u(ctx,7,(uint32_t)ctx->r[23],0);
 0x003d05dc 0x419dfe9c guard extern int ppu_solo_sortie(void); if (ppu_solo_sortie()) goto loc_3d0478;
+0x00683408 0xed29682a guard extern int ppu_gcm_extended_frame_rate(void); extern float ppu_hit_step_scale(float); if (ppu_gcm_extended_frame_rate()) ctx->f[9] = (double)(float)(ctx->f[9] + ctx->f[13] * ppu_hit_step_scale(PPU_LFS(base, (uint32_t)ctx->r[17])));
+0x0068340c 0xed8c582a guard extern int ppu_gcm_extended_frame_rate(void); extern float ppu_hit_step_scale(float); if (ppu_gcm_extended_frame_rate()) ctx->f[12] = (double)(float)(ctx->f[12] + ctx->f[11] * ppu_hit_step_scale(PPU_LFS(base, (uint32_t)ctx->r[17])));
+0x006834b8 0xedad0028 guard extern int ppu_gcm_extended_frame_rate(void); extern float ppu_hit_damp(float, float, float); if (ppu_gcm_extended_frame_rate()) ctx->f[13] = (double)ppu_hit_damp((float)ctx->f[13], PPU_LFS(base, (uint32_t)(ctx->r[6] + 8)), PPU_LFS(base, (uint32_t)ctx->r[17]));
+0x00683530 0xed6b0028 guard extern int ppu_gcm_extended_frame_rate(void); extern float ppu_hit_damp(float, float, float); if (ppu_gcm_extended_frame_rate()) ctx->f[11] = (double)ppu_hit_damp((float)ctx->f[11], PPU_LFS(base, (uint32_t)(ctx->r[6] + 12)), PPU_LFS(base, (uint32_t)ctx->r[17]));

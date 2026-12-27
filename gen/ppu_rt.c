@@ -2909,6 +2909,37 @@ static void flight_pose(uint8_t* out, uint8_t* prev, uint8_t* next, float alpha,
     }
 }
 
+static void flight_strip_undo(uint8_t* pose, const uint8_t* undo){
+    float u[3][3], p[3][4];
+    for(int i=0;i<3;i++){
+        float len=0;
+        for(int j=0;j<3;j++){
+            u[i][j]=PPU_LFS(undo,i*16+j*4);
+            len+=u[i][j]*u[i][j];
+        }
+        if(!(len>0.5f && len<1.5f)) return;
+        for(int j=0;j<4;j++) p[i][j]=PPU_LFS(pose,i*16+j*4);
+    }
+    for(int i=0;i<3;i++){
+        for(int j=0;j<4;j++){
+            float v=p[0][j]*u[i][0]+p[1][j]*u[i][1]+p[2][j]*u[i][2];
+            PPU_STFS(pose,i*16+j*4,v);
+        }
+    }
+}
+
+float ppu_hit_step_scale(float dt){
+    if(!(dt > 0.0f)) return 0.0f;
+    float s = dt * 30.0f;
+    return s > 3.0f ? 3.0f : s;
+}
+
+float ppu_hit_damp(float vel, float damp, float dt){
+    if(damp <= 0.0f) return vel;
+    if(damp >= 1.0f) return 0.0f;
+    return vel * powf(1.0f - damp, ppu_hit_step_scale(dt));
+}
+
 /* Flight combines per-tick turn drag, cruise recovery and orientation
    projection. Keep those operations together at the original simulation
    rate. Use the aircraft's own dt so slow motion and pauses still apply. */
@@ -2942,8 +2973,17 @@ void ppu_flight_update(PPUContext* ctx, uint8_t* base, PPCFunc update){
     }
     // Both flight paths publish to owner+0x70. Restore only if the game
     // hasn't replaced that pose (e.g. a reset or a scripted camera cut).
+    // Visual-only rotations (sway, pitch, hit recoil) are applied after this
+    // call and recorded as their inverse in plane+0x1600 for the next tick's
+    // flight update to strip. Keep clock->next/prev free of those offsets and
+    // hide plane+0x1600 during fixed-step updates so they are never stripped
+    // from an already-clean pose (or stripped multiple times), then restore
+    // plane+0x1600 for the caller's prev_pose undo pass.
     uint8_t* pose=base+owner+0x70;
     uint8_t* direction=base+plane+0x8f0;
+    uint8_t* undo=base+plane+0x1600;
+    uint8_t saved_undo[48];
+    memcpy(saved_undo,undo,sizeof(saved_undo));
     int reset=clock->plane != plane || clock->owner != owner || frame-clock->frame > 2;
     if(reset) clock->ticks=0.0;
     if(reset || memcmp(pose+48,clock->shown+48,12)){
@@ -2951,7 +2991,9 @@ void ppu_flight_update(PPUContext* ctx, uint8_t* base, PPCFunc update){
         clock->has_segment=0;
         memset(clock->tangent,0,sizeof(clock->tangent));
         memcpy(clock->next,pose,64);
-        memcpy(clock->prev,pose,64);
+        flight_strip_undo(clock->next,saved_undo);
+        memcpy(clock->prev,clock->next,64);
+        memcpy(pose,clock->next,64);
     } else memcpy(pose,clock->next,64);
     // Never feed the displayed direction back into turn drag.
     if(!clock->has_segment || memcmp(direction,clock->shown+64,12)){
@@ -2963,6 +3005,12 @@ void ppu_flight_update(PPUContext* ctx, uint8_t* base, PPCFunc update){
     clock->ticks += dt * 30.0;
     int steps = (int)clock->ticks;
     clock->ticks -= steps;
+    if(steps > 0){
+        memset(undo,0,sizeof(saved_undo));
+        PPU_STFS(undo,0,1.0f);
+        PPU_STFS(undo,20,1.0f);
+        PPU_STFS(undo,40,1.0f);
+    }
     uint64_t toc = ctx->r[2], arg4 = ctx->r[4], arg5 = ctx->r[5], lr = ctx->lr;
     for(int i = 0; i < steps; ++i){
         ctx->r[2] = toc;
@@ -2988,6 +3036,7 @@ void ppu_flight_update(PPUContext* ctx, uint8_t* base, PPCFunc update){
         }
         clock->has_segment=1;
     }
+    if(steps > 0) memcpy(undo,saved_undo,sizeof(saved_undo));
     flight_pose(pose,clock->prev,clock->next,(float)clock->ticks,clock->tangent,direction);
     memcpy(clock->shown+64,direction,12);
     memcpy(clock->shown,pose,64);
