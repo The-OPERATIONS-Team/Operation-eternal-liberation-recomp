@@ -12,7 +12,8 @@ Work in increasing order of implementation and validation difficulty. The previo
 | 06 | [Texture and vertex uploads](06-Uploads.md) | Reuse unchanged data with explicit invalidation on writes and render target aliases | Check terrain, sprites, missile trails and explosions in replay and live flight | Prototypes rejected |
 | 07 | [Native MLAA on CPU](07-MLAA.md) | Translate one measured SPU pass at a time to SIMD | Compare output bytes, borders, pitch, job completion and labels against original SPU work | Three hot loops implemented |
 | 08 | [Vulkan compute MLAA](08-Vulkan-MLAA.md) | Keep intermediate data on the GPU where CPU visibility permits | Compare with [baselines](08-Baseline.md), check image output and frame latency | Opt-in, menu and DUMMY flight tested |
-| 09 | Native SPURS work | Replace selected hot jobs with host implementations while retaining guest fallback | Verify DMA ordering, reservations, job completion and multiplayer stability | Planned |
+| 09a | [PPU dispatch](09a-PPU-dispatch.md) | Cache exact function entries per thread | Test collisions and resume paths, compare DUMMY flight intervals | Implemented, small mean gain |
+| 09b | Native SPURS work | Replace selected hot jobs with host implementations while retaining guest fallback | Verify DMA ordering, reservations, job completion and multiplayer stability | Planned |
 | 10 | Flight simulation | Profile high NPC counts and optimize specific AI or physics routines | Compare trajectories, collisions, simulation timing and network behavior | Planned |
 
 ## Measurement protocol

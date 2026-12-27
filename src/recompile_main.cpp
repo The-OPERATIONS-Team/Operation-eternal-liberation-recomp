@@ -376,9 +376,16 @@ int main(int argc, char** argv){
         c += "};\n";
         c += "static const unsigned g_tab_n = sizeof(g_tab)/sizeof(g_tab[0]);\n";
         c += R"(PPCFunc ppu_lookup(uint32_t a){
+  // Cache exact function entries only. Interior resumes still need ctx->resume_pc.
+  static __thread PPCEnt cache[1024];
+  PPCEnt* slot = &cache[((a >> 2) ^ (a >> 12)) & 1023u];
+  if(slot->a == a && slot->f) return slot->f;
   unsigned lo=0, hi=g_tab_n;
   while(lo<hi){ unsigned mid=(lo+hi)/2; if(g_tab[mid].a<a) lo=mid+1; else hi=mid; }
-  if(lo<g_tab_n && g_tab[lo].a==a) return g_tab[lo].f;
+  if(lo<g_tab_n && g_tab[lo].a==a) {
+    *slot = g_tab[lo];
+    return slot->f;
+  }
   g_lookup_miss_ea=a; return sub_lookup_fallback;
 }
 )";
