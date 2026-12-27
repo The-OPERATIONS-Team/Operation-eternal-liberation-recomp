@@ -13,7 +13,8 @@ Work in increasing order of implementation and validation difficulty. The previo
 | 07 | [Native MLAA on CPU](07-MLAA.md) | Translate one measured SPU pass at a time to SIMD | Compare output bytes, borders, pitch, job completion and labels against original SPU work | Three hot loops implemented |
 | 08 | [Vulkan compute MLAA](08-Vulkan-MLAA.md) | Keep intermediate data on the GPU where CPU visibility permits | Compare with [baselines](08-Baseline.md), check image output and frame latency | Opt-in, menu and DUMMY flight tested |
 | 09a | [PPU dispatch](09a-PPU-dispatch.md) | Cache exact function entries per thread | Test collisions and resume paths, compare DUMMY flight intervals | Implemented, small mean gain |
-| 09b | Native SPURS work | Replace selected hot jobs with host implementations while retaining guest fallback | Verify DMA ordering, reservations, job completion and multiplayer stability | Planned |
+| 09b | [SPURS curve lookup](09b-SPURS-curve.md) | Compare sparse and full dispatch for spu_job_c1b200 | Register equivalence and DUMMY flight timing | Sparse prototype rejected |
+| 09c | Native SPURS work | Replace selected hot jobs with host implementations while retaining guest fallback | Verify DMA ordering, reservations, job completion and multiplayer stability | Planned |
 | 10 | Flight simulation | Profile high NPC counts and optimize specific AI or physics routines | Compare trajectories, collisions, simulation timing and network behavior | Planned |
 
 ## Measurement protocol

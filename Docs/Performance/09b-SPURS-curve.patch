@@ -1,0 +1,99 @@
+diff --git a/src/spu_lift.cpp b/src/spu_lift.cpp
+index b9ec0af..10d473e 100644
+--- a/src/spu_lift.cpp
++++ b/src/spu_lift.cpp
+@@ -295,17 +295,20 @@ static std::string lanes_unrolled(const std::string& s){
+ std::string spu_lift_image(const uint8_t* code, uint32_t base, uint32_t size, uint32_t entry,
+                            const char* fname){
+     // Taking every label's address forces register spills between instructions.
+-    // Only duplicate the profiled MLAA task. Other images keep the full table.
+-    const bool blocks = !strcmp(fname, "spu_task_a");
++    // Limit duplication to profiled images. Keep full dispatch for interior resumes.
++    const bool curve = !strcmp(fname, "spu_job_c1b200") && base == 0x4c00 && size == 0x3950;
++    const bool blocks = !strcmp(fname, "spu_task_a") || curve;
+     const uint32_t nslot = size >> 2;
+     std::vector<bool> entries(nslot);
+     if(entry >= base && (entry-base)/4 < nslot) entries[(entry-base)/4] = true;
+     std::string body;
++    size_t curve_start = 0;
+     for(uint32_t off=0; off+4<=size; off+=4){
+         uint32_t pc = base+off;
+         uint32_t insn = ((uint32_t)code[off]<<24)|((uint32_t)code[off+1]<<16)|((uint32_t)code[off+2]<<8)|code[off+3];
+         SpuInsn d = spu_decode(insn);
+         body += F("loc_%x: ", pc);
++        if(curve && pc == 0x73b8) curve_start = body.size();
+         std::string one;
+         lift_one(one, d, pc, base, entries);
+         // Include link returns and the continuation of indirect branches.
+@@ -336,7 +339,21 @@ std::string spu_lift_image(const uint8_t* code, uint32_t base, uint32_t size, ui
+         // Unknown targets resume at the exact normalized PC in the full body.
+         if(sparse) out += F(" if(!labtab[_i]){ %s_full(c); return; }", fname);
+         out += " goto *labtab[_i]; }\n";
+-        out += body;
++        if(sparse && curve){
++            // Reordering NaN operands can change their payloads. Run the original
++            // body from the curve entry for exceptional numerator/scale inputs.
++            out.append(body, 0, curve_start);
++            out += R"({
++    for(unsigned k=0; k<4; ++k){
++        if((c->r[4].w[k] & 0x7f800000u)==0x7f800000u ||
++           (c->r[5].w[k] & 0x7f800000u)==0x7f800000u){
++            c->pc=0x73b8; spu_job_c1b200_full(c); return;
++        }
++    }
++}
++)";
++            out.append(body, curve_start, std::string::npos);
++        } else out += body;
+         out += F("    c->pc=0x%xu; return;\n", base+(size&~3u));
+         out += "}\n";
+     };
+diff --git a/tests/test-spu-curve.c b/tests/test-spu-curve.c
+new file mode 100644
+index 0000000..6aff951
+--- /dev/null
++++ b/tests/test-spu-curve.c
+@@ -0,0 +1,43 @@
++/* Compile with the generated spu_body_spu_job_c1b200.c on the include path. */
++#include <assert.h>
++#include <stdlib.h>
++#include "spu_body_spu_job_c1b200.c"
++
++uint32_t spu_rdch(SPUContext* c, uint32_t ch) { abort(); }
++uint32_t spu_rchcnt(SPUContext* c, uint32_t ch) { abort(); }
++void spu_wrch(SPUContext* c, uint32_t ch, uint32_t v) { abort(); }
++void spu_stop(SPUContext* c, uint32_t code) { abort(); }
++void spu_unimpl(const char* name, uint32_t pc) { abort(); }
++
++static uint32_t next(void) {
++    static uint32_t state = 17;
++    return state = state * 1664525u + 1013904223u;
++}
++
++int main(void) {
++    static _Alignas(16) uint8_t ls[0x40000];
++    SPUContext a = {0}, b;
++    a.ls = ls;
++    for (unsigned i = 0; i < 100000; ++i) {
++        for (unsigned j = 0; j < 128; ++j)
++            for (unsigned k = 0; k < 4; ++k) a.r[j].w[k] = next();
++        unsigned base = (i & 1) ? 0x3fff0 : 0x100;
++        for (unsigned j = 0; j < 32; ++j)
++            ls[(base+j) & SPU_LSMASK] = (i % 3) ? (uint8_t)(next() >> 24) : j*8;
++        for (unsigned k = 0; k < 4; ++k) {
++            a.r[3].w[k] = base;
++            if (i % 5) {
++                a.r[4].fp[k] = (float)(next() >> 16);
++                a.r[5].fp[k] = 65536.f;
++            }
++        }
++        a.pc_bias = (i & 2) ? 0x10000 : 0;
++        a.pc = 0x73b8 + a.pc_bias;
++        a.r[0].w[0] = 0x38000;
++        b = a;
++        spu_job_c1b200_full(&a);
++        spu_job_c1b200(&b);
++        assert(a.pc == 0x38000 && b.pc == a.pc);
++        assert(!memcmp(a.r, b.r, sizeof a.r));
++    }
++}
