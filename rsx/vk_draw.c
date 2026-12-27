@@ -2607,6 +2607,7 @@ static uint32_t* tmp_idx(uint32_t need){
 #include "vk_geom.inc"
 #include "vk_vr.inc"
 #include "vk_xfer.inc"
+#include "vk_mlaa.inc"
 #include "vk_dres.inc"
 
 void rsxd_m2m(void){  DP_T0(t); g_fp_epoch++; g_tex_epoch++; rsxd_m2m_inner(); DP_T1(DP_XFER,t); }

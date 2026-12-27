@@ -144,7 +144,9 @@ static void rsxd_m2m_inner(void){
 }
 
 typedef struct { uint32_t sea, sw, sh;
-                 uint32_t dea, ox, oy, ow, oh, pitch; } Writeback;
+                 uint32_t dea, ox, oy, ow, oh, pitch;
+                 uint32_t source;
+                 uint64_t version; } Writeback;
 static Writeback g_wb[16];
 static int g_nwb;
 
@@ -305,7 +307,8 @@ static void rsxd_blit_inner(void){
         if(slot>=0)
             g_wb[slot]=(Writeback){.sea=ds->ea,.sw=ds->w,.sh=ds->h,
                                    .dea=dea,.ox=ox,.oy=oy,
-                                   .ow=ow,.oh=oh,.pitch=dpitch};
+                                   .ow=ow,.oh=oh,.pitch=dpitch,
+                                   .source=sea,.version=ss->cver};
     }
     { static long bn; if(++bn<=24)
         fprintf(stderr,"[RSXD] blit GPU 0x%x(%ux%u) -> 0x%x(%u,%u %ux%u)\n",

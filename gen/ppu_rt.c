@@ -3046,6 +3046,7 @@ static long long gcm_flip_period(long long ticks_per_second){
 
 void   rsxd_bench_reset(void);
 void   rsxd_guest_sync(void);
+int    rsxd_compute_mlaa(uint32_t ea);
 double rsxd_bench_line(char* out, size_t cap, int frames);
 
 static uint32_t* g_bench_us;
@@ -3144,7 +3145,7 @@ static void gcm_call_guest(uint32_t opd, uint64_t arg){
     free(c);
 }
 typedef struct {
-    uint32_t cause, chain, job_list, sequence, label, done, count;
+    uint32_t cause, chain, job_list, sequence, label, done, count, descriptor;
     uint32_t submitted[16], result_count;
     DWORD started;
     int callback_enabled, reported;
@@ -3201,8 +3202,25 @@ static int gcm_trace_mlaa(MlaaTrace* t, uint32_t opd, uint32_t cause, int callba
        PPU_LW(g_base,desc+8)!=done) return 0;
     uint32_t label=PPU_LW(g_base,desc+4);
     if(!gcm_label_ea || label<gcm_label_ea || label-gcm_label_ea>=0x4000 || (label&15)) return 0;
-    *t=(MlaaTrace){.cause=cause,.chain=chain,.job_list=job_list,.sequence=PPU_LW(g_base,desc),
+    *t=(MlaaTrace){.cause=cause,.descriptor=desc,.chain=chain,.job_list=job_list,.sequence=PPU_LW(g_base,desc),
         .label=label,.done=done,.count=count,.started=GetTickCount(),.callback_enabled=callback_enabled};
+    return 1;
+}
+
+/* Only replace the four in-place NPUB31347 jobs. The queue orders all
+   consumers of this surface. The CPU sees the request and label only. */
+static int gcm_compute_mlaa(MlaaTrace* t){
+    if(t->count!=4 || t->label!=gcm_label_ea+0x820) return 0;
+    uint32_t desc=t->descriptor;
+    if(!desc || (uint64_t)desc+36>g_size ||
+       PPU_LW(g_base,desc+28)!=0x04800288 ||
+       PPU_LW(g_base,desc+32)!=0x12000104) return 0;
+    uint32_t ea=PPU_LW(g_base,desc+12);
+    if(ea!=PPU_LW(g_base,desc+16) || !rsxd_compute_mlaa(ea)) return 0;
+    PPU_STW(g_base,t->label,t->sequence);
+    MemoryBarrier();
+    PPU_STW(g_base,t->done,1);
+    t->cause=0;
     return 1;
 }
 
@@ -3437,7 +3455,8 @@ static DWORD WINAPI gcm_vblank_main(LPVOID p){
                             if(nocb<0) nocb=config_advanced("PS3_GCM_NOUSERCB")?1:0;
                             if(gcm_trace_mlaa(&mlaa,gcm_user_handler_opd,arg,!nocb))
                                 mlaa_callback_trace=&mlaa;
-                            if(!nocb) gcm_call_guest(gcm_user_handler_opd,arg);
+                            if(!nocb && (!mlaa_callback_trace || !gcm_compute_mlaa(&mlaa)))
+                                gcm_call_guest(gcm_user_handler_opd,arg);
                             mlaa_callback_trace=NULL;
                         }
                         else if(m==0xe924||m==0xe944){
