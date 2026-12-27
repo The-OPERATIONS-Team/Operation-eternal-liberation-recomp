@@ -53,3 +53,25 @@
 0x002a33ac 0xc3e90054 replace ; extern int ppu_long_missions(void); const int long_mission = ppu_long_missions(); ctx->f[31] = long_mission ? 1800.0 : PPU_LFS(base,(uint32_t)(ctx->r[9]+84));
 0x002a36f4 0xefe00372 guard if (long_mission) ctx->f[31] = 1800.0;
 0x002a33d0 0x409e02a4 guard if (long_mission) {}
+0x0071b414 0x409d0030 guard extern int ppu_solo_sortie(void); if (ppu_solo_sortie()) {}
+0x0071b9a8 0x409e0020 guard extern int ppu_solo_sortie(void); if (ppu_solo_sortie()) goto loc_71b9c8;
+0x003c40d4 0x48000350 guard extern int ppu_solo_sortie(void); if (ppu_solo_sortie()) {}
+0x003c4164 0x409d02c0 guard extern int ppu_solo_sortie(void); if (ppu_solo_sortie()) {}
+0x003c4428 0x38600002 guard extern int ppu_solo_sortie(void); if (ppu_solo_sortie()) ctx->r[3] = 1;
+0x003bb0c4 0xf821fb51 guard extern int ppu_solo_sortie(void); if (ppu_solo_sortie()) { ctx->r[3] = 0; return; }
+0x00099c0c 0xf821ff71 guard extern int ppu_solo_sortie(void); if (ppu_solo_sortie()) { ctx->r[3] = 1; return; }
+0x0071f920 0xf821ff91 guard extern int ppu_solo_sortie(void); if (ppu_solo_sortie()) { ctx->r[3] = 1; return; }
+0x0071fa28 0xf821ff91 guard extern int ppu_solo_sortie(void); if (ppu_solo_sortie()) { ctx->r[3] = 1; return; }
+0x003b9a9c 0xf821ff81 guard extern int ppu_solo_sortie(void); if (ppu_solo_sortie()) { ctx->r[3] = 1; return; }
+0x003c3728 0x419d0024 guard extern int ppu_solo_sortie(void); if (ppu_solo_sortie()) goto loc_3c374c;
+0x003c389c 0x419efe90 guard extern int ppu_solo_sortie(void); if (ppu_solo_sortie()) {}
+0x003c38a8 0x419efe84 guard extern int ppu_solo_sortie(void); if (ppu_solo_sortie()) {}
+0x002be2c4 0x38000001 guard extern int ppu_solo_sortie(void); if (ppu_solo_sortie()) ctx->r[0] = 0;
+0x002e490c 0x48689935 guard extern int ppu_solo_sortie(void); if (ppu_solo_sortie()) {}
+0x002e66f4 0x48687b4d guard extern int ppu_solo_sortie(void); if (ppu_solo_sortie()) {}
+0x002e8a80 0x486857c1 guard extern int ppu_solo_sortie(void); if (ppu_solo_sortie()) {}
+0x0001c924 0xf821fee1 guard extern int ppu_solo_sortie(void); if (ppu_solo_sortie()) { ctx->r[3] = 0; return; }
+0x003d0cb4 0x2b9a0001 guard extern int ppu_solo_sortie(void); if (ppu_solo_sortie()) ppu_setcrf_u(ctx,7,(uint32_t)ctx->r[26],0);
+0x003d0cbc 0x409dfde4 guard extern int ppu_solo_sortie(void); if (ppu_solo_sortie()) {}
+0x003d05d4 0x2b970001 guard extern int ppu_solo_sortie(void); if (ppu_solo_sortie()) ppu_setcrf_u(ctx,7,(uint32_t)ctx->r[23],0);
+0x003d05dc 0x419dfe9c guard extern int ppu_solo_sortie(void); if (ppu_solo_sortie()) goto loc_3d0478;

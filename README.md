@@ -116,6 +116,7 @@ A few settings in `config.ini`:
 | Setting | Effect |
 | --- | --- |
 | `[Game] Fuel` | Sortie tickets granted per refill (default 6). `0` turns the offline fuel patch off |
+| `[Game] SoloSortie` | Set to 1 before launch to sortie alone in a newly hosted RPCN room. Use a private room. A guest joining disables this for the rest of the room (default 0) |
 | `[Game] OelDebug` | Enable OEL debug script callbacks (default 1). Set to 0 to use the original checks |
 | `[Game] CampaignCleared` | Report eight campaign clears and both completion flags to scripts (default 1). Set to 0 for actual progress. This does not grant rewards |
 | `[Game] LongMissions` | F4 > Game > 30-Minute Missions. Off (0) by default. Changes apply when the next mission timer initializes. Use the same value on all clients |

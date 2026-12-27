@@ -6,6 +6,7 @@
 #include "game_p2p.h"
 #include "matching_proto.h"
 #include "rpcn.h"
+#include "settings.h"
 
 enum {
     SERVER_LIST = 12, WORLD_LIST, CREATE_ROOM, JOIN_ROOM, LEAVE_ROOM, SEARCH_ROOM,
@@ -50,6 +51,34 @@ typedef struct {
 
 static SRWLOCK lock = SRWLOCK_INIT;
 static Context context;
+
+// Only a successful create can arm the OEL guards. Losing a peer must
+// never turn a multiplayer mission into a solo mission.
+static volatile LONG solo_sortie;
+
+int ppu_solo_sortie(void)
+{
+    return InterlockedCompareExchange(&solo_sortie, 0, 0);
+}
+
+static void end_room(void)
+{
+    InterlockedExchange(&solo_sortie, 0);
+    context.room = 0;
+}
+
+static void observe_room(unsigned command, uint8_t* bytes, uint32_t at)
+{
+    uint64_t room = PPU_LD(bytes, at + 16);
+    if (command == CREATE_ROOM || command == JOIN_ROOM) context.room = room;
+    if (room != context.room) return;
+    uint32_t me = PPU_LW(bytes, at + 44);
+    int alone = room && PPU_LW(bytes, at + 40) == 1 && me && me == PPU_LW(bytes, at + 48);
+    if (command == CREATE_ROOM)
+        InterlockedExchange(&solo_sortie, alone && settings_at_start(SETTING_SOLO_SORTIE));
+    else if (command == JOIN_ROOM || !alone)
+        InterlockedExchange(&solo_sortie, 0);
+}
 
 // The game resolves a signaling member against the last room snapshot before
 // using its address. Keep no pointers into the short-lived event arena.
@@ -128,6 +157,7 @@ static void clear_context(void)
     rpcn_job_release(context.discovery);
     for (unsigned i = 0; i < MAX_REQUESTS; i++) clear_request(&requests[i]);
     p2p_reset();
+    end_room();
     context = (Context){0};
 }
 
@@ -875,7 +905,7 @@ static uint32_t matching_call(const char* name, PPUContext* ctx, Guest g)
         rpcn_job_release(context.discovery);
         context.discovery = NULL;
         p2p_reset();
-        context.room = 0;
+        end_room();
         context.started = 0;
         context.server_count = 0;
         context.sole_world = 0;
@@ -992,6 +1022,7 @@ static int room_notification(MatchingEvent* event)
         if (!pb_record(msg, f, 6)) continue;
         uint64_t room = prefix ? read_le(packet, 8) : f[1].number;
         if (room != context.room) continue;
+        if (type <= 2) InterlockedExchange(&solo_sortie, 0);
         PbView address = f[3].bytes;
         if (type == 0) {
             msg = f[2].bytes;
@@ -1032,7 +1063,10 @@ static int room_notification(MatchingEvent* event)
         }
         uint32_t record = PPU_LW(data->bytes, 0);
         if (type == 0 || type == 4) cache_member(data->bytes, record);
-        if (type == 3) cache_room(data->bytes, record);
+        if (type == 3) {
+            observe_room(GET_INTERNAL, data->bytes, record);
+            cache_room(data->bytes, record);
+        }
         if (type == 0) connect_member(data->bytes, record, address);
         if (type == 1) {
             uint16_t id = PPU_LH(data->bytes, record + 56);
@@ -1040,7 +1074,7 @@ static int room_notification(MatchingEvent* event)
             if (m) m->id = 0;
             p2p_leave(id);
         }
-        if (type == 2) { context.room = 0; p2p_reset(); }
+        if (type == 2) { end_room(); p2p_reset(); }
         if (!context.room_callback) { clear_request(req); continue; }
         uint32_t key = next_key++;
         if (!next_key) next_key = 1;
@@ -1063,7 +1097,7 @@ int game_matching_poll(MatchingEvent* event)
         context.started = 0;
         context.server_count = 0;
         context.sole_world = 0;
-        context.room = 0;
+        end_room();
         memset(members_cache, 0, sizeof(members_cache));
         context.context_event = 0x6f03;
         context.context_error = CONNECTION_CLOSED;
@@ -1093,12 +1127,14 @@ int game_matching_poll(MatchingEvent* event)
         if (!req->event.error && req->data.size) {
             if (req->command == CREATE_ROOM || req->command == JOIN_ROOM) {
                 uint32_t at = PPU_LW(req->data.bytes, 0);
-                context.room = PPU_LD(req->data.bytes, at + 16);
+                observe_room(req->command, req->data.bytes, at);
                 if (req->command == CREATE_ROOM && context.room) p2p_host_room();
                 fprintf(stderr, "[NP2] %s room %llu (%u members).\n",
                         req->command == JOIN_ROOM ? "Joined" : "Created",
                         (unsigned long long)context.room, PPU_LW(req->data.bytes, at + 40));
-            } else if (req->command == LEAVE_ROOM) { context.room = 0; p2p_reset(); }
+            } else if (req->command == GET_INTERNAL) {
+                observe_room(GET_INTERNAL, req->data.bytes, PPU_LW(req->data.bytes, 0));
+            } else if (req->command == LEAVE_ROOM) { end_room(); p2p_reset(); }
             req->event.key = next_key++;
             if (!next_key) next_key = 1;
             req->event.size = req->data.size;
