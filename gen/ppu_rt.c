@@ -2043,7 +2043,9 @@ static uint32_t jobimg_diff(const uint8_t* st, const uint8_t* ref,
     }
     return 0xffffffffu;
 }
-static struct { const uint8_t* ls; uint32_t base, moff; } g_reloc_miss[N_RELOC_JOBS];
+// Each SPU runs on its own host thread. Keep mutable verification hints
+// private to that thread, including relocation failures and lazy body bounds.
+static __thread struct { const uint8_t* ls; uint32_t base, moff; } g_reloc_miss[N_RELOC_JOBS];
 
 static int reloc_verify(unsigned ji, const SpuRelocJob* j, uint32_t b, const uint8_t* ls){
     uint32_t n = j->size;
@@ -2110,8 +2112,9 @@ static const SpuBodyFn g_reloc_fns[] = { reloc_run_0, reloc_run_1 };
 
 #define JOBFP_LEN 0x12c
 #define JOBFP_N   128
-static struct { const uint8_t* ls; uint32_t base, neg_ea; void* fn; uint8_t fp[JOBFP_LEN]; } g_jobfp[JOBFP_N];
-static unsigned g_jobfp_next;
+// The cursor and entries share a lifetime. Never expose a partially filled slot.
+static __thread struct { const uint8_t* ls; uint32_t base, neg_ea; void* fn; uint8_t fp[JOBFP_LEN]; } g_jobfp[JOBFP_N];
+static __thread unsigned g_jobfp_next;
 static void jobfp_read(const uint8_t* ls, uint32_t base, uint8_t* fp){
     memcpy(fp,        ls + base,        0x20);
     memcpy(fp + 0x20, ls + base + 0x30, 0x0c);
@@ -2211,7 +2214,7 @@ static int spu_rawbody_ok(SpuBodyFn fn, const uint8_t* ls){
     return 1;
 }
 
-static uint32_t g_body_hi[256];
+static __thread uint32_t g_body_hi[256];
 static uint32_t spu_body_hi(unsigned i){
     if (i < 256 && g_body_hi[i]) return g_body_hi[i];
     const SpuBody* b = &g_spu_bodies[i];
@@ -2231,7 +2234,7 @@ static uint32_t spu_body_hi(unsigned i){
     if (i < 256) g_body_hi[i] = hi;
     return hi;
 }
-static uint32_t g_body_ea[256];
+static __thread uint32_t g_body_ea[256];
 static uint32_t spu_body_ea(unsigned i){
     if (i < 256 && g_body_ea[i]) return g_body_ea[i] == 1 ? 0 : g_body_ea[i];
     uint32_t ea = 0;
