@@ -89,7 +89,7 @@ int main(int argc, char** argv) {
     assert(check_e1bb4()==first && check_e1a6c()==first);
     assert(check_127530()==8*first && check_12759c()==first && check_127640()==first);
     assert(settings_get(SETTING_LONG_MISSIONS)==!first);
-    check_solo(!first);
+    check_solo(first);
     if(!first) return 0;
     assert(timer(0,0)==360 && timer(1,0)==600 && timer(0,1)==-1);
     menu_init();
@@ -112,10 +112,13 @@ with tempfile.TemporaryDirectory() as temp:
     subprocess.run([sys.argv[2], '-Igen', '-Irsx', '-march=x86-64-v3', src,
                     'gen/config.c', 'gen/settings.c', 'rsx/menu.c', '-lgdi32', '-luser32',
                     '-o', exe], cwd=root, check=True)
-    ini.write_text('[Game]\nFuel = 6\n[Video]\nShowFps = 1\n')
+    initial = '[Game]\nFuel = 6\n[Video]\nShowFps = 1\n'
+    ini.write_text(initial)
     subprocess.run([exe], cwd=folder, check=True)
-    saved = ini.read_text()
+    ini.write_text(initial.replace('[Game]', '[Game]\nSoloSortie ='))
+    subprocess.run([exe], cwd=folder, check=True)
+    saved = ini.read_text().replace('SoloSortie =\n', '')
     assert 'ShowFps = 1' in saved and 'Fuel = 6' in saved
-    ini.write_text(saved.replace('[Game]', '[Game]\nSoloSortie = 1\nCampaignCleared = 0\nOelDebug = 0'))
+    ini.write_text(saved.replace('[Game]', '[Game]\nSoloSortie = 0\nCampaignCleared = 0\nOelDebug = 0'))
     subprocess.run([exe, 'reload'], cwd=folder, check=True)
     print('OEL solo room guards, callbacks, timer paths, F4 controls and config persistence passed')
