@@ -17,7 +17,8 @@ Work in increasing order of implementation and validation difficulty. The previo
 | 09c | [SPU notifications and RSX waits](09c-Synchronization.md) | Measure notification latency and test label 255 wakeups | Compare DUMMY flight timing | Label wait prototype rejected |
 | 09d | [SPURS wait attribution](09d-SPURS-waits.md) | Match event flags to worker dispatches and test image comparison | Check mismatch offsets and flight timing | Profiled, candidate unverified in foreground |
 | 09e | [SPURS chain submission](09e-SPURS-chain.md) | Identify the seven waits and test c62580 bulk clear | Local-store equivalence and foreground flight | Bulk clear rejected |
-| 09f | Native SPURS work | Replace selected hot jobs with host implementations while retaining guest fallback | Verify DMA ordering, reservations, job completion and multiplayer stability | Planned |
+| 09f | [SPURS worker distribution](09f-SPURS-distribution.md) | Match 0x2871a0 descriptors and measure worker finish spread | Verify task counts and compare indexed cache | Distribution measured, cache withheld |
+| 09g | Native SPURS work | Replace selected hot jobs with host implementations while retaining guest fallback | Verify DMA ordering, reservations, job completion and multiplayer stability | Planned |
 | 10 | Flight simulation | Profile high NPC counts and optimize specific AI or physics routines | Compare trajectories, collisions, simulation timing and network behavior | Planned |
 
 ## Measurement protocol
