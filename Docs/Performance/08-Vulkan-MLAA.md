@@ -53,4 +53,28 @@ The eight cycles started at zero-based request 10240. Every cycle favored the GP
 | SPU | 8000 | 9.0654 | 9.0024 | 10.7418 | 11.7829 | 27.6647 | 110.31 | 2.4918 | 4.7075 | 4.183 |
 | Vulkan | 8000 | 6.1925 | 6.1207 | 7.4468 | 8.0715 | 45.6395 | 161.49 | 2.2627 | 0.0000 | 3.203 |
 
-The mean fell 2.873 ms (31.7%). The longest GPU interval at 11659 included zero measured acquire wait. Its cause is unresolved. Keep this mode experimental pending flight, long multiplayer sessions and other render scales. No claim of visual parity with the original SPU output or improvement in worst-case latency is made.
+The mean fell 2.873 ms (31.7%). The longest GPU interval at 11659 included zero measured acquire wait. Its cause is unresolved. Keep this mode experimental pending long multiplayer sessions and other render scales. No claim of visual parity with the original SPU output or improvement in worst-case latency is made.
+
+## Flight follow-up: overlapping source surfaces
+
+During a DUMMY test flight with the original stage 08 build (194d3e8), 453 sampled pairs had different color versions. The graphics pipeline existed, but the version check declined the requests. A separate 24.99-second foreground observation of the game flip counter gave 62.46 FPS (16.01 ms mean). This was an external observation, with no matched camera path or in-process timing controls.
+
+The local RSXCAP2 recording rec_1226_132754.rsxc reproduces the source selection error in all 766 frames. On frame 0 the first blit selected the 1152 by 648 surface at 0x22870000, version 463. The second source starts at 0x22871000. Both the scene and an older 256 by 256 surface at the same base contain this address and had been used during the same frame. The old offset lookup took the first matching cache slot, selecting version 211 of the small surface. The 4096-byte offset means column 1024 of row 0 in the scene but row 4 in the small surface. The latter cannot supply 648 rows. No intervening scene rewrite was required to explain the mismatch.
+
+[Source selection](../../rsx/vk_xfer.inc) retains exact matches. Otherwise, sized blits prefer a candidate containing the entire rectangle, ranking by frame and then color version. A partial match still allows the existing clipping path if nothing fits. Unsized memory transfers keep their old lookup behavior. Neither the version guard nor the SPU fallback was removed.
+
+In an isolated diagnostic replay at 2x, both pieces selected the same scene and color version in all 766 frames. Replay lacks the game interrupt, so this test explicitly called rsxd_compute_mlaa after the second blit. All 766 dispatches succeeded. On frame 60 the scalar image check found 171,811 changed pixels, 207,783 checked positions, no mismatches and identical alpha. Run the lookup regression in a developer shell using the following command.
+
+~~~powershell
+python tests/test-blit-source.py Build/Temp/clang-22/Library/bin/clang-22.exe
+~~~
+
+### Live verification
+
+In a second DUMMY flight, the instrumented Release build used the actual PPU handler with both options enabled and writeback unset. After loading, intervals 16385 through 18176 covered 26.728 seconds. All 14 foreground checkpoints passed and the renderer accepted all 1,792 MLAA requests. No fallback occurred in this sample. The local CSV is Build/Temp/flight-fixed-08.csv.
+
+| FPS | Mean ms | Median ms | P95 ms | P99 ms | Max ms | CPU cores |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 67.05 | 14.915 | 14.878 | 16.912 | 18.084 | 21.162 | 3.436 |
+
+Mean FIFO acquire time was below 0.001 ms, rendering took 3.686 ms, game wait took 9.524 ms and flip pending took 0.852 ms. Game wait includes FIFO scheduling. Profile the producer and wakeup path separately before attributing that time to simulation. The camera path and timing method differed from the earlier flight, so the FPS difference is observational.
