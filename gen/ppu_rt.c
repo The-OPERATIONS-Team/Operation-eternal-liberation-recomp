@@ -2112,9 +2112,22 @@ static const SpuBodyFn g_reloc_fns[] = { reloc_run_0, reloc_run_1 };
 
 #define JOBFP_LEN 0x12c
 #define JOBFP_N   128
-// The cursor and entries share a lifetime. Never expose a partially filled slot.
-static __thread struct { const uint8_t* ls; uint32_t base, neg_ea; void* fn; uint8_t fp[JOBFP_LEN]; } g_jobfp[JOBFP_N];
+// Each bucket is a set of slot indices, traversed in the original order.
+// A bucket match never substitutes for checking the entire fingerprint.
+_Static_assert(JOBFP_N % 64 == 0, "job fingerprint mask must cover all slots");
+static __thread struct {
+    const uint8_t* ls;
+    uint32_t base, neg_ea, bucket;
+    void* fn;
+    uint8_t fp[JOBFP_LEN];
+} g_jobfp[JOBFP_N];
 static __thread unsigned g_jobfp_next;
+static __thread uint64_t g_jobfp_mask[256][JOBFP_N/64];
+static unsigned jobfp_bucket(const uint8_t* image, uint32_t base){
+    uint32_t tag;
+    memcpy(&tag, image, sizeof tag);
+    return ((tag ^ base) * 0x9e3779b1u) >> 24;
+}
 static void jobfp_read(const uint8_t* ls, uint32_t base, uint8_t* fp){
     memcpy(fp,        ls + base,        0x20);
     memcpy(fp + 0x20, ls + base + 0x30, 0x0c);
@@ -2127,17 +2140,22 @@ int spu_jobbody_verify(void (*fn)(SPUContext*), const uint8_t* ls, uint32_t base
                                           code_end = g_spu_job_guest[i].code_end; break; }
     if (!ea) return 1;
     if (base + 0x160 > 0x40000 || memcmp(ls + base + 0x30, "JOBCRT", 6) != 0) return 1;
-    {
-        uint8_t fp[JOBFP_LEN]; jobfp_read(ls, base, fp);
-        int neg = 0;
-        for (unsigned i = 0; i < JOBFP_N; i++){
+    const uint8_t* image = ls + base;
+    unsigned bucket = jobfp_bucket(image, base);
+    int neg = 0;
+    for (unsigned w = 0; w < JOBFP_N/64; w++){
+        uint64_t mask = g_jobfp_mask[bucket][w];
+        for (; mask; mask &= mask - 1){
+            unsigned i = w*64 + __builtin_ctzll(mask);
             if (g_jobfp[i].ls != ls || g_jobfp[i].base != base ||
-                memcmp(g_jobfp[i].fp, fp, JOBFP_LEN) != 0) continue;
+                memcmp(g_jobfp[i].fp, image, 0x20) ||
+                memcmp(g_jobfp[i].fp + 0x20, image + 0x30, 0x0c) ||
+                memcmp(g_jobfp[i].fp + 0x2c, image + 0x60, 0x100)) continue;
             if (g_jobfp[i].fn) return g_jobfp[i].fn == (void*)fn;
             if (g_jobfp[i].neg_ea == ea) neg = 1;
         }
-        if (neg) return 0;
     }
+    if (neg) return 0;
     uint32_t img = (uint32_t)ls[base+0x40]<<24 | ls[base+0x41]<<16 | ls[base+0x42]<<8 | ls[base+0x43];
     uint32_t head = img > base && img - base <= 0x30000 ? img - base
                   : img <= 0x30000 ? img : 0;
@@ -2153,19 +2171,16 @@ int spu_jobbody_verify(void (*fn)(SPUContext*), const uint8_t* ls, uint32_t base
     {
         int ok = memcmp(ls + base, g_base + ea, 0x20) == 0 &&
                  jobimg_diff(ls + base, g_base + ea, 0x60, head - 0x10, base, base) == 0xffffffffu;
-        uint8_t fp[JOBFP_LEN]; jobfp_read(ls, base, fp);
-        int dup = 0;
-        for (unsigned i = 0; i < JOBFP_N; i++)
-            if (g_jobfp[i].ls == ls && g_jobfp[i].base == base &&
-                memcmp(g_jobfp[i].fp, fp, JOBFP_LEN) == 0 &&
-                (ok ? g_jobfp[i].fn == (void*)fn : g_jobfp[i].neg_ea == ea)){ dup = 1; break; }
-        if (!dup){
-            unsigned s = (g_jobfp_next++) % JOBFP_N;
-            g_jobfp[s].fn = 0; g_jobfp[s].neg_ea = 0;
-            g_jobfp[s].ls = ls; g_jobfp[s].base = base;
-            memcpy(g_jobfp[s].fp, fp, JOBFP_LEN);
-            if (ok) g_jobfp[s].fn = (void*)fn; else g_jobfp[s].neg_ea = ea;
-        }
+        unsigned s = g_jobfp_next++ % JOBFP_N;
+        uint64_t bit = 1ull << (s % 64);
+        g_jobfp_mask[g_jobfp[s].bucket][s/64] &= ~bit;
+        g_jobfp[s].bucket = bucket;
+        g_jobfp[s].ls = ls;
+        g_jobfp[s].base = base;
+        jobfp_read(ls, base, g_jobfp[s].fp);
+        g_jobfp[s].fn = ok ? (void*)fn : NULL;
+        g_jobfp[s].neg_ea = ok ? 0 : ea;
+        g_jobfp_mask[bucket][s/64] |= bit;
         return ok;
     }
 }

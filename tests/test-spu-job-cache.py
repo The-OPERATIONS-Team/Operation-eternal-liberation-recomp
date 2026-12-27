@@ -50,6 +50,12 @@ static DWORD WINAPI worker(void* arg) {
         assert(spu_jobbody_verify(yes,ls,base)==!changed);
     }
     assert(g_jobfp_next > JOBFP_N);
+    // All slots have been reused. Each must appear only in its current bucket.
+    for(unsigned i=0;i<JOBFP_N;i++){
+        unsigned bucket = jobfp_bucket(g_jobfp[i].fp, g_jobfp[i].base);
+        for(unsigned j=0;j<256;j++)
+            assert(((g_jobfp_mask[j][i/64] >> (i%64)) & 1) == (j==bucket));
+    }
     return 0;
 }
 int main(void){

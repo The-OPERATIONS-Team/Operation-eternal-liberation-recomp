@@ -19,7 +19,8 @@ Work in increasing order of implementation and validation difficulty. The previo
 | 09e | [SPURS chain submission](09e-SPURS-chain.md) | Identify the seven waits and test c62580 bulk clear | Local-store equivalence and foreground flight | Bulk clear rejected |
 | 09f | [SPURS worker distribution](09f-SPURS-distribution.md) | Match 0x2871a0 descriptors and measure worker finish spread | Verify task counts and compare indexed cache | Distribution measured, cache withheld |
 | 09g | [SPU cache isolation](09g-SPU-cache.md) | Remove concurrent job verification cache writes | Concurrent eviction and lookup test | Implemented |
-| 09h | Native SPURS work | Replace selected hot jobs with host implementations while retaining guest fallback | Verify DMA ordering, reservations, job completion and multiplayer stability | Planned |
+| 09h | [SPU cache index](09h-SPU-cache-index.md) | Filter slots before fingerprint comparisons | Collision and eviction tests, foreground flight | Implemented |
+| 09i | Native SPURS work | Replace selected hot jobs with host implementations while retaining guest fallback | Verify DMA ordering, reservations, job completion and multiplayer stability | Planned |
 | 10 | Flight simulation | Profile high NPC counts and optimize specific AI or physics routines | Compare trajectories, collisions, simulation timing and network behavior | Planned |
 
 ## Measurement protocol
