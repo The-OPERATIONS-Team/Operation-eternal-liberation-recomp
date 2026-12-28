@@ -1114,8 +1114,9 @@ static void rp_begin_mode(Surf* s,int masked){
 
 static void rp_begin(Surf* s){ rp_begin_mode(s,0); }
 
-// The HUD writes a fresh sector with no color writes, then draws the ring
-// wherever the stencil is nonzero. Both draws bypass depth and share color A.
+// The HUD writes stencil mask geometry with no color writes, then draws masked
+// sprites where stencil is nonzero (NOTEQUAL 0) or zero (EQUAL 0). Both draws
+// bypass depth and share color A, with stencil cleared once per pass.
 enum { MASK_NONE, MASK_WRITE, MASK_READ };
 static int mask_mode(void){
     if(!g_mask_format || !g_rsx.stencil_test || g_rsx.stencil2_test ||
@@ -1124,7 +1125,7 @@ static int mask_mode(void){
     if(!g_rsx.color_mask && g_rsx.stencil_func==0x207 &&
        g_rsx.stencil_zpass==0x1e01 && g_rsx.stencil_mask==255 && g_rsx.stencil_ref)
         return MASK_WRITE;
-    if(g_rsx.color_mask && g_rsx.stencil_func==0x205 &&
+    if(g_rsx.color_mask && (g_rsx.stencil_func==0x205 || g_rsx.stencil_func==0x202) &&
        g_rsx.stencil_zpass==0x1e00 && !g_rsx.stencil_ref && g_rsx.stencil_fmask==255)
         return MASK_READ;
     return MASK_NONE;
@@ -1550,8 +1551,8 @@ static VkPipeline pipe_get(int mask,uint32_t prim, uint32_t attr_present_mask, c
     }
     h=hash_u32s(st,sizeof st/4,h);
     if(mask){
-        uint32_t key[]={(uint32_t)mask,g_rsx.stencil_ref};
-        h=hash_u32s(key,2,h);
+        uint32_t key[]={(uint32_t)mask,g_rsx.stencil_func,g_rsx.stencil_ref};
+        h=hash_u32s(key,3,h);
     }
     uint32_t tk[64];
     for(int u=0;u<16;u++){ tk[u*4]=g_rsx.tex[u].control1;
@@ -1706,9 +1707,11 @@ static VkPipeline pipe_get(int mask,uint32_t prim, uint32_t attr_present_mask, c
     uint32_t fixed[]={(uint32_t)ia.topology,ia.primitiveRestartEnable,rs.cullMode,(uint32_t)rs.frontFace,
         rs.depthBiasEnable,
         ds.depthTestEnable,ds.depthWriteEnable,(uint32_t)ds.depthCompareOp,
+        ds.stencilTestEnable,(uint32_t)ds.front.compareOp,(uint32_t)ds.front.passOp,ds.front.reference,
         ba.blendEnable,(uint32_t)ba.srcColorBlendFactor,(uint32_t)ba.dstColorBlendFactor,
         (uint32_t)ba.colorBlendOp,(uint32_t)ba.srcAlphaBlendFactor,(uint32_t)ba.dstAlphaBlendFactor,
-        (uint32_t)ba.alphaBlendOp,ba.colorWriteMask,(uint32_t)isf|(rt->layers>1?2u:0u),nva,(uint32_t)nvs,(uint32_t)nfs};
+        (uint32_t)ba.alphaBlendOp,ba.colorWriteMask,
+        (uint32_t)isf|(rt->layers>1?2u:0u)|(mask?4u:0u),nva,(uint32_t)nvs,(uint32_t)nfs};
     uint64_t same=hash_wide(vs_spv,(size_t)nvs*4,0x9e3779b97f4a7c15ull);
     same=hash_wide(fs_spv,(size_t)nfs*4,same);
     same=hash_u32s(fixed,sizeof fixed/4,same);
@@ -2745,8 +2748,10 @@ void rsxd_end(void){
         vr_plan_draw(&plan,rt,&geo);
     }
     int mask=mask_mode();
-    if(mask==MASK_READ && (!rt->mask.fb || rt->mask.frame!=g_frame || rt->mask.zea!=rt->zea))
+    if(mask==MASK_READ && (!rt->mask.fb || rt->mask.frame!=g_frame || rt->mask.zea!=rt->zea)){
+        if(g_rsx.stencil_func==0x205) return;
         mask=MASK_NONE;
+    }
     if(mask==MASK_WRITE && !rt->mask.fb && !mask_create(rt)) return;
     VkPipeline pipe=pipe_get(mask,prim,0,rt,&plan,&used,&texu,&vtexu,&nfpc);
     if(!pipe) return;
@@ -3083,7 +3088,7 @@ void rsxd_end(void){
 
     DP_T0(t_rec);
     rp_begin_mode(rt,mask!=MASK_NONE);
-    if(mask==MASK_WRITE){
+    if(mask==MASK_WRITE && (rt->mask.frame!=g_frame || rt->mask.zea!=rt->zea)){
         VkClearAttachment clear={.aspectMask=VK_IMAGE_ASPECT_STENCIL_BIT};
         VkClearRect rect={.rect={{0,0},{rt->gpu_w,rt->gpu_h}},.layerCount=1};
         vkCmdClearAttachments(g_cmd,1,&clear,1,&rect);
@@ -3404,7 +3409,13 @@ static void rsxd_clear_inner(uint32_t mask){
     if(!draw_up()) return;
     Surf* rt=current_rt();
     if(!rt) return;
-    if(mask&GCM_CLEAR_S) rt->mask.frame=~0ull;
+    if(mask&GCM_CLEAR_S){
+        uint32_t zloc=dma_loc(g_rsx.ctx_dma_zeta);
+        uint32_t zea=g_rsx.zeta.pitch?resolve(g_rsx.zeta.offset,zloc):0;
+        rt->mask.frame=~0ull;
+        if(zea) for(int i=0;i<NSURF;i++)
+            if(g_surf[i].img && g_surf[i].mask.zea==zea) g_surf[i].mask.frame=~0ull;
+    }
     rp_begin(rt);
     VkClearAttachment ca[2]; uint32_t nca=0;
     VkClearRect cr={.rect=scissor_rect(rt),.layerCount=1};

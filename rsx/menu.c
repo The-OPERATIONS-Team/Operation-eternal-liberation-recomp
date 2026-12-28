@@ -68,6 +68,8 @@ static const Row vr_rows[] = {
 static const Row game_rows[] = {
     {"30-Minute Missions", SETTING_LONG_MISSIONS, LIST(off_on),
      "Applies when the next mission timer starts.\nUse the same setting as other players."},
+    {"Disable Camera Shake", SETTING_NO_CAMERA_SHAKE, LIST(off_on),
+     "Disable flight camera shake in desktop mode.\nApplies immediately without restarting."},
 };
 static const Page pages[] = {
     {"Graphics", LIST(graphics_rows)}, {"VR", LIST(vr_rows)}, {"Game", LIST(game_rows)}

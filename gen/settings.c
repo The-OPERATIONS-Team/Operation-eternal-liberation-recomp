@@ -25,6 +25,7 @@ static const Entry table[SETTING_COUNT] = {
     [SETTING_ANISOTROPY] = {"Video", "AnisotropicFiltering", KIND_INTEGER, 1, 16, 1},
     [SETTING_SHOW_FPS] = {"Video", "ShowFps", KIND_INTEGER, 0, 1, 0},
     [SETTING_LONG_MISSIONS] = {"Game", "LongMissions", KIND_INTEGER, 0, 1, 0},
+    [SETTING_NO_CAMERA_SHAKE] = {"Game", "DisableCameraShake", KIND_INTEGER, 0, 1, 0},
     [SETTING_SOLO_SORTIE] = {"Game", "SoloSortie", KIND_INTEGER, 0, 1, 1},
     [SETTING_OEL_DEBUG] = {"Game", "OelDebug", KIND_INTEGER, 0, 1, 1},
     [SETTING_CAMPAIGN_CLEARED] = {"Game", "CampaignCleared", KIND_INTEGER, 0, 1, 1},
