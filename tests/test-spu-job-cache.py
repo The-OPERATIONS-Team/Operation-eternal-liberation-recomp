@@ -6,7 +6,7 @@ import tempfile
 
 root = Path(__file__).resolve().parents[1]
 source = (root / "gen/ppu_rt.c").read_text()
-diff = source[source.index("static uint32_t jobimg_diff("):source.index("static __thread struct { const uint8_t* ls; uint32_t base, moff;")]
+diff = source[source.index("static uint32_t jobimg_diff("):source.index("#define JOBFP_LEN")]
 cache = source[source.index("#define JOBFP_LEN"):source.index("typedef struct { SpuBodyFn fn; uint32_t ea, img_off")]
 code = r"""
 #include <windows.h>
@@ -18,8 +18,7 @@ static uint8_t g_base[0x4000];
 static size_t g_size = sizeof g_base;
 static void first(SPUContext* c) { c->pc = 1; }
 static void second(SPUContext* c) { c->pc = 2; }
-const SpuJobGuest g_spu_job_guest[] = {{first,0x1000,0},{second,0x2000,0}};
-const unsigned g_spu_njob_guest = 2;
+const SpuJob g_spu_jobs[] = {{.fn=first,.ea=0x1000},{.fn=second,.ea=0x2000}};
 """ + diff + cache + r"""
 enum { WORKERS = 8 };
 static HANDLE start;
@@ -43,11 +42,11 @@ static DWORD WINAPI worker(void* arg) {
         // Force collisions, negative entries, eviction and restoration.
         int changed = (seed & 7) < 3;
         if(changed) p[0x80+(seed>>10)%200] ^= 1;
-        SpuBodyFn yes = which ? second : first;
-        SpuBodyFn no = which ? first : second;
-        assert(!spu_jobbody_verify(no,ls,base));
-        assert(spu_jobbody_verify(yes,ls,base)==!changed);
-        assert(spu_jobbody_verify(yes,ls,base)==!changed);
+        const SpuJob* yes = &g_spu_jobs[which];
+        const SpuJob* no = &g_spu_jobs[!which];
+        assert(!spu_job_verify(no,ls,base));
+        assert(spu_job_verify(yes,ls,base)==!changed);
+        assert(spu_job_verify(yes,ls,base)==!changed);
     }
     assert(g_jobfp_next > JOBFP_N);
     // All slots have been reused. Each must appear only in its current bucket.

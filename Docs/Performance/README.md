@@ -1,5 +1,7 @@
 # Frame time optimization plan
 
+See [v0.9.3 integration](Upstream-v0.9.3.md) for changes to PPU lookup, SPU dispatch, MLAA and shader preparation.
+
 Work in increasing order of implementation and validation difficulty. The previous SPU dispatch change is the baseline. A lower number means easier to implement, independent of expected speedup.
 
 | Order | Area | Change to evaluate | Acceptance check | State |

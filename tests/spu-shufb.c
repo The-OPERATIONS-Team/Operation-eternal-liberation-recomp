@@ -30,7 +30,7 @@ int main(void){
                     r[2].b[i]=(uint8_t)(seed+i*53);
                 }
                 SpuReg expected=reference(r[0],r[!same],r[2]);
-                spu_shufb(&r[dst], &r[0], &r[!same], &r[2]);
+                r[dst].v=spu_shufb(r[0].v, r[!same].v, r[2].v);
                 if(memcmp(&r[dst], &expected, sizeof expected)){
                     fprintf(stderr,"seed=%u same=%d dst=%d\n",seed,same,dst);
                     return 1;

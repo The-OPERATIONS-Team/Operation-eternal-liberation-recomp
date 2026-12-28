@@ -14,13 +14,17 @@ original = Path(task).read_text()
 full, sparse = original.split(mlaa.ENTRY)
 full = full.split("static __attribute__((noinline)) void mlaa_")[0]
 for start, end, counter in mlaa.LOOPS:
-    block = full[full.index(f"loc_{start:x}:"):full.index(f"loc_{end+4:x}:")]
-    sparse = sparse.replace(f"loc_{start:x}: mlaa_{start:x}(c);\n", block)
+    sparse = sparse.replace(f"mlaa_{start:x}(c); goto loc_{end+4:x};\n", "")
 plain = full + mlaa.ENTRY + sparse
 optimized = mlaa.specialize(plain)
 assert optimized.startswith(full)
 assert optimized.count("void mlaa_") == len(mlaa.LOOPS)
 assert mlaa.specialize(optimized) == optimized
+# The cold dispatcher hands control back to the hot table at 0x8000.
+# Preserve the complete instruction suffix for mid-loop resumes.
+hot = optimized.split(mlaa.ENTRY)[1]
+assert "&&loc_8000" in hot
+assert sparse[sparse.index("loc_8000:"):sparse.index("loc_8100:")] in hot
 for change in ("goto loc_7f4c;", "spu_wrch(c,0,0);", "return;"):
     unsafe = plain.replace(mlaa.ENTRY, mlaa.ENTRY + "\n" + change) if change.startswith("goto") else (
         plain.replace("loc_7f4c: ", "loc_7f4c: " + change))
@@ -30,7 +34,7 @@ code = '#include "spu_runtime.h"\n#include <stdio.h>\n#include <stdlib.h>\n'
 code += optimized[len(full):optimized.index(mlaa.ENTRY)]
 cases = ""
 for start, end, counter in mlaa.LOOPS:
-    loop = full[full.index(f"loc_{start:x}:"):full.index(f"loc_{end+4:x}:")]
+    loop = sparse[sparse.index(f"loc_{start:x}:"):sparse.index(f"loc_{end+4:x}:")]
     code += f"static void ref_{start:x}(SPUContext* c){{\n{loop}}}\n"
     step = 1 if counter == 21 else 4
     cases += f"check(ref_{start:x}, mlaa_{start:x}, {counter}, {step});\n"

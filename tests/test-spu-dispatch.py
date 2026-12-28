@@ -14,12 +14,13 @@ with tempfile.TemporaryDirectory() as folder:
     (work / "task.bin").write_bytes(struct.pack(">5I", *words))
     for name in ("spu_task_a", "spu_run_ss"):
         subprocess.run([lift, work / "task.bin", work / "task.c", name,
-                        "--raw", "0x3000", "0x3000"], check=True)
+                        "--raw", "0x3000", "0x3000", "--reloc"], check=True)
         (work / "check.c").write_text("""
 #include "task.c"
 #include <assert.h>
 int main(void) {
-    SPUContext c = {0};
+    static _Alignas(16) uint8_t ls[0x40000];
+    SPUContext c = {.ls=ls};
     /* Indirect jump into a block must skip the second il. */
     c.r[3].w[0] = 0x300c;
     spu_task_a(&c);
@@ -28,7 +29,7 @@ int main(void) {
     c.pc = 0x500c;
     c.pc_bias = 0x2000;
     spu_task_a(&c);
-    assert(c.r[2].w[0] == 15 && c.pc == 0x3014);
+    assert(c.r[2].w[0] == 15 && c.pc == 0x5014);
     /* Every aligned continuation after bi, including the end of the image. */
     for (unsigned bias = 0; bias <= 0x2000; bias += 0x2000) {
         const unsigned expected[] = {16, 7, 2, 0};
@@ -38,7 +39,7 @@ int main(void) {
             c.pc = 0x3008 + i * 4 + bias;
             spu_task_a(&c);
             assert(c.r[2].w[0] == expected[i]);
-            assert(c.pc == 0x3014 + (i == 3 ? bias : 0));
+            assert(c.pc == 0x3014 + bias);
         }
     }
     c.pc_bias = 0;
@@ -48,6 +49,6 @@ int main(void) {
     assert(c.r[2].w[0] == 16 && c.pc == 0x3014);
 }
 """.replace("spu_task_a", name))
-        subprocess.run([clang, "-O2", "-I", root / "gen", work / "check.c",
+        subprocess.run([clang, "-O2", "-march=x86-64-v3", "-I", root / "gen", work / "check.c",
                         "-o", work / "check.exe"], check=True)
         subprocess.run([work / "check.exe"], check=True)

@@ -8,8 +8,8 @@ ENTRY = "void spu_task_a(SPUContext* c){"
 
 
 def specialize(source):
-    """Keep the full dispatcher intact for resumes inside a loop."""
-    if source.count(ENTRY) != 1 or "spu_task_a_full(" not in source:
+    """Keep the cold dispatcher intact for resumes inside a loop."""
+    if source.count(ENTRY) != 1 or "spu_task_a_any(" not in source:
         return source
     head, body = source.split(ENTRY)
     for start, end, counter in LOOPS:
@@ -19,12 +19,12 @@ def specialize(source):
             return source
         begin, stop = body.index(first), body.index(last)
         loop = body[begin:stop]
-        # Only a single-entry loop is eligible. Refuse new branches, channel
+        # Reject direct branches into the loop, channel
         # operations, dynamic register references or other context accesses.
         labels = re.findall(r"^loc_([0-9a-f]+): ", loop, re.M)
         if [int(pc, 16) for pc in labels] != list(range(start, end, 4)):
             return source
-        targets = re.findall(r"(?:&&|goto )loc_([0-9a-f]+)", body)
+        targets = re.findall(r"goto loc_([0-9a-f]+)", body)
         if any(start < int(pc, 16) <= end for pc in targets):
             return source
         ops = re.sub(r"^loc_[0-9a-f]+: ", "", loop, flags=re.M)
@@ -42,5 +42,9 @@ def specialize(source):
         head += "    do {\n" + native + f"    }} while(r{counter}.w[0]);\n"
         head += "".join(f"    c->r[{i}] = r{i};\n" for i in registers)
         head += "}\n"
-        body = body[:begin] + first + name + "(c);" + body[stop + len(last):]
+        # v0.9.3 may resume at a table entry inside the loop (e.g. 0x8000).
+        # Keep the original labels so a resume finishes that iteration first.
+        if f"loc_{end+4:x}:" not in body:
+            return source
+        body = body[:begin] + first + name + f"(c); goto loc_{end+4:x};\n" + body[begin+len(first):]
     return head + ENTRY + body

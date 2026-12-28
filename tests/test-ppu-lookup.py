@@ -6,11 +6,12 @@ import tempfile
 
 source = (Path(__file__).resolve().parents[1] / "src/recompile_main.cpp").read_text()
 def routine(name):
-    start = source.index("PPCFunc " + name + "(")
+    start = source.index("static PPCFunc* g_pages" if name == "ppu_lookup" else "PPCFunc " + name + "(")
     return source[start:source.index('\n)"', start)]
 
 code = """
 #include <stdint.h>
+#include <stdlib.h>
 #include <assert.h>
 typedef void (*PPCFunc)(void);
 typedef struct { uint32_t resume_pc; } PPUContext;
@@ -20,15 +21,18 @@ static void first(void) {}
 static void second(void) {}
 static void sub_lookup_fallback(void) {}
 static __thread uint32_t g_lookup_miss_ea;
-static const PPCEnt g_tab[] = {{0, first}, {0x1004, second}};
-static const PPCExt g_ext[] = {{0, 16, first}, {0x1004, 0x1010, second}};
+static const PPCEnt g_tab[] = {{0, first}, {0x10004, second}};
+static const PPCExt g_ext[] = {{0, 16, first}, {0x10004, 0x10010, second}};
 enum { g_tab_n = 2, g_ext_n = 2 };
 """ + routine("ppu_lookup") + routine("ppu_lookup_ex") + """
 int main(void) {
+    assert(ppu_lookup_init());
+    assert(ppu_lookup(0)==first && ppu_lookup(0x10004)==second);
+    assert(ppu_lookup(0x20000) == sub_lookup_fallback);
     PPUContext c = {0};
     for (int i = 0; i < 100; ++i) {
-        // Both keys map to slot zero. Repeat to cover warm hits and eviction.
-        uint32_t a = (i & 2) ? 0x1004 : 0;
+        // Exercise two pages, interior resumes and misaligned targets.
+        uint32_t a = (i & 2) ? 0x10004 : 0;
         PPCFunc f = a ? second : first;
         c.resume_pc = 123;
         assert(ppu_lookup_ex(a, &c) == f && c.resume_pc == 123);
