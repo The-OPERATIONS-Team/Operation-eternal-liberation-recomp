@@ -7,15 +7,27 @@ static Surf* surf_find(uint32_t ea, uint32_t w, uint32_t h, uint32_t* off_out){
         if(w&&h&&c2->w==w&&c2->h==h){ c2->last_frame=g_frame; return c2; }
         if(!best||c2->last_frame>best->last_frame) best=c2;
     }
-    if(best){ best->last_frame=g_frame; return best; }
+    /* Unsized M2M lookups retain their original base-address preference.
+       For a tiled blit, the first byte may alias a smaller surface used
+       earlier in this frame. Require the entire source rectangle to fit
+       before using recency to rank candidates. */
+    if(best&&(!w||!h)){ best->last_frame=g_frame; return best; }
+    Surf* fit=NULL;
+    Surf* clipped=best;
     for(int i=0;i<NSURF;i++){
         Surf* c2=&g_surf[i];
-        if(!c2->img||!c2->inited) continue;
-        uint64_t span=(uint64_t)c2->w*c2->h*4;
-        if(ea>=c2->ea&&ea<c2->ea+span){
-            if(!best||c2->last_frame>best->last_frame) best=c2;
-        }
+        if(!c2->img||!c2->inited||ea<c2->ea||!c2->w) continue;
+        uint32_t off=ea-c2->ea;
+        if(off>=(uint64_t)c2->w*c2->h*4) continue;
+        if(!best&&(!clipped||c2->last_frame>clipped->last_frame)) clipped=c2;
+        if(!w||!h||(off&3)) continue;
+        uint32_t x=(off/4)%c2->w, y=(off/4)/c2->w;
+        if(w>c2->w-x||h>c2->h-y) continue;
+        if(!fit||c2->last_frame>fit->last_frame||
+           (c2->last_frame==fit->last_frame&&c2->cver>fit->cver)) fit=c2;
     }
+    /* Preserve partial-copy clipping when no full source exists. */
+    best=fit?fit:clipped;
     if(best){
         if(off_out) *off_out=ea-best->ea;
         best->last_frame=g_frame;
@@ -144,7 +156,9 @@ static void rsxd_m2m_inner(void){
 }
 
 typedef struct { uint32_t sea, sw, sh;
-                 uint32_t dea, ox, oy, ow, oh, pitch; } Writeback;
+                 uint32_t dea, ox, oy, ow, oh, pitch;
+                 uint32_t source;
+                 uint64_t version; } Writeback;
 static Writeback g_wb[16];
 static int g_nwb;
 
@@ -305,7 +319,8 @@ static void rsxd_blit_inner(void){
         if(slot>=0)
             g_wb[slot]=(Writeback){.sea=ds->ea,.sw=ds->w,.sh=ds->h,
                                    .dea=dea,.ox=ox,.oy=oy,
-                                   .ow=ow,.oh=oh,.pitch=dpitch};
+                                   .ow=ow,.oh=oh,.pitch=dpitch,
+                                   .source=sea,.version=ss->cver};
     }
     { static long bn; if(++bn<=24)
         fprintf(stderr,"[RSXD] blit GPU 0x%x(%ux%u) -> 0x%x(%u,%u %ux%u)\n",

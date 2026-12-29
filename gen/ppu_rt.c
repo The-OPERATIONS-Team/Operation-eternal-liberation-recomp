@@ -1548,6 +1548,12 @@ static DWORD WINAPI poke_thread(LPVOID p){
     }
     return 0;
 }
+/* Script callback overrides only. Leave the save and service responses intact. */
+int ppu_oel_debug(void){ return settings_at_start(SETTING_OEL_DEBUG); }
+int ppu_campaign_cleared(void){ return settings_at_start(SETTING_CAMPAIGN_CLEARED); }
+int ppu_long_missions(void){ return settings_get(SETTING_LONG_MISSIONS); }
+int ppu_no_camera_shake(void){ return settings_get(SETTING_NO_CAMERA_SHAKE); }
+
 int ppu_acipatch(uint32_t* n){
     static int on=-1; static uint32_t want;
     if(on<0){ const char* e=config_get("Game", "Fuel");
@@ -2019,8 +2025,22 @@ static uint32_t jobimg_diff(const uint8_t* st, const uint8_t* ref,
 
 #define JOBFP_LEN 0x12c
 #define JOBFP_N   128
-static struct { const uint8_t* ls; uint32_t base, neg_ea; void* fn; uint8_t fp[JOBFP_LEN]; } g_jobfp[JOBFP_N];
-static unsigned g_jobfp_next;
+// Each bucket is a set of slot indices, traversed in the original order.
+// A bucket match never substitutes for checking the entire fingerprint.
+_Static_assert(JOBFP_N % 64 == 0, "job fingerprint mask must cover all slots");
+static __thread struct {
+    const uint8_t* ls;
+    uint32_t base, neg_ea, bucket;
+    void* fn;
+    uint8_t fp[JOBFP_LEN];
+} g_jobfp[JOBFP_N];
+static __thread unsigned g_jobfp_next;
+static __thread uint64_t g_jobfp_mask[256][JOBFP_N/64];
+static unsigned jobfp_bucket(const uint8_t* image, uint32_t base){
+    uint32_t tag;
+    memcpy(&tag, image, sizeof tag);
+    return ((tag ^ base) * 0x9e3779b1u) >> 24;
+}
 static void jobfp_read(const uint8_t* ls, uint32_t base, uint8_t* fp){
     memcpy(fp,        ls + base,        0x20);
     memcpy(fp + 0x20, ls + base + 0x30, 0x0c);
@@ -2033,17 +2053,22 @@ static int spu_job_verify(const SpuJob* job, const uint8_t* ls, uint32_t base){
     uint32_t ea = job->ea, code_end = job->code_end;
     SpuBodyFn fn = job->fn;
     if (base + 0x160 > 0x40000) return 0;
-    {
-        uint8_t fp[JOBFP_LEN]; jobfp_read(ls, base, fp);
-        int neg = 0;
-        for (unsigned i = 0; i < JOBFP_N; i++){
+    const uint8_t* image = ls + base;
+    unsigned bucket = jobfp_bucket(image, base);
+    int neg = 0;
+    for (unsigned w = 0; w < JOBFP_N/64; w++){
+        uint64_t mask = g_jobfp_mask[bucket][w];
+        for (; mask; mask &= mask - 1){
+            unsigned i = w*64 + __builtin_ctzll(mask);
             if (g_jobfp[i].ls != ls || g_jobfp[i].base != base ||
-                memcmp(g_jobfp[i].fp, fp, JOBFP_LEN) != 0) continue;
+                memcmp(g_jobfp[i].fp, image, 0x20) ||
+                memcmp(g_jobfp[i].fp + 0x20, image + 0x30, 0x0c) ||
+                memcmp(g_jobfp[i].fp + 0x2c, image + 0x60, 0x100)) continue;
             if (g_jobfp[i].fn) return g_jobfp[i].fn == (void*)fn;
             if (g_jobfp[i].neg_ea == ea) neg = 1;
         }
-        if (neg) return 0;
     }
+    if (neg) return 0;
     uint32_t img = (uint32_t)ls[base+0x40]<<24 | ls[base+0x41]<<16 | ls[base+0x42]<<8 | ls[base+0x43];
     uint32_t head = img > base && img - base <= 0x30000 ? img - base
                   : img <= 0x30000 ? img : 0;
@@ -2063,19 +2088,16 @@ static int spu_job_verify(const SpuJob* job, const uint8_t* ls, uint32_t base){
     {
         int ok = memcmp(ls + base, g_base + ea, 0x20) == 0 &&
                  jobimg_diff(ls + base, g_base + ea, 0x60, head - 0x10, base, base) == 0xffffffffu;
-        uint8_t fp[JOBFP_LEN]; jobfp_read(ls, base, fp);
-        int dup = 0;
-        for (unsigned i = 0; i < JOBFP_N; i++)
-            if (g_jobfp[i].ls == ls && g_jobfp[i].base == base &&
-                memcmp(g_jobfp[i].fp, fp, JOBFP_LEN) == 0 &&
-                (ok ? g_jobfp[i].fn == (void*)fn : g_jobfp[i].neg_ea == ea)){ dup = 1; break; }
-        if (!dup){
-            unsigned s = (g_jobfp_next++) % JOBFP_N;
-            g_jobfp[s].fn = 0; g_jobfp[s].neg_ea = 0;
-            g_jobfp[s].ls = ls; g_jobfp[s].base = base;
-            memcpy(g_jobfp[s].fp, fp, JOBFP_LEN);
-            if (ok) g_jobfp[s].fn = (void*)fn; else g_jobfp[s].neg_ea = ea;
-        }
+        unsigned s = g_jobfp_next++ % JOBFP_N;
+        uint64_t bit = 1ull << (s % 64);
+        g_jobfp_mask[g_jobfp[s].bucket][s/64] &= ~bit;
+        g_jobfp[s].bucket = bucket;
+        g_jobfp[s].ls = ls;
+        g_jobfp[s].base = base;
+        jobfp_read(ls, base, g_jobfp[s].fp);
+        g_jobfp[s].fn = ok ? (void*)fn : NULL;
+        g_jobfp[s].neg_ea = ok ? 0 : ea;
+        g_jobfp_mask[bucket][s/64] |= bit;
         return ok;
     }
 }
@@ -2125,7 +2147,7 @@ static int spu_rawbody_ok(SpuBodyFn fn, const uint8_t* ls){
 }
 
 static uint32_t spu_job_size(unsigned i){
-    static uint32_t size[64];
+    static __thread uint32_t size[64];
     if (i < 64 && size[i]) return size[i];
     const SpuJob* j = &g_spu_jobs[i];
     uint32_t n = j->range[1] - j->range[0];
@@ -2137,12 +2159,12 @@ static uint32_t spu_job_size(unsigned i){
     return n;
 }
 static int spu_job_starts_bare(const uint8_t* at){
-    static uint32_t first[8]; static volatile LONG count = -1;
+    static __thread uint32_t first[8]; static __thread LONG count = -1;
     if (count < 0){
         LONG n = 0;
         for (unsigned i = 0; i < g_spu_njobs && n < 8; i++)
             if (!spu_job_has_header(&g_spu_jobs[i])) memcpy(&first[n++], g_spu_jobs[i].sig, 4);
-        InterlockedExchange(&count, n);
+        count = n;
     }
     uint32_t word; memcpy(&word, at, 4);
     for (LONG k = 0; k < count; k++) if (first[k] == word) return 1;
@@ -2196,7 +2218,7 @@ static SpuBodyFn spu_resolve(uint32_t pc, const uint8_t* ls, int32_t* bias){
         if (spu_body_accept(i, pc, ls)){ fn = g_spu_bodies[i].fn; base = g_spu_bodies[i].entry; }
     if (fn){
         {
-            { static struct { SpuBodyFn fn; uint32_t base, pc; } seen[128]; static int ns; int f=0;
+            { static __thread struct { SpuBodyFn fn; uint32_t base, pc; } seen[128]; static __thread int ns; int f=0;
               for(int k=0;k<ns;k++) if(seen[k].fn==fn&&seen[k].base==base&&seen[k].pc==pc){f=1;break;}
               if(!f&&ns<128){ seen[ns].fn=fn; seen[ns].base=base; seen[ns].pc=pc; ns++;
                   if(job>=0) fprintf(stderr,"[SPU-RES] %lu job 0x%x base=0x%x pc=0x%x\n",
@@ -2774,6 +2796,208 @@ int ppu_ui_whole_frames(double* rest){
     return frames;
 }
 
+/* The guest stores three orthonormal axes and a position in big-endian
+   float4 rows. Re-orthogonalize the short arc between consecutive ticks. */
+static void flight_pose(uint8_t* out, uint8_t* prev, uint8_t* next, float alpha,
+                        float tangent[2][3], uint8_t* direction){
+    float m[4][3];
+    for(int i=0;i<4;i++) for(int j=0;j<3;j++){
+        int off=i*16+j*4;
+        float a=PPU_LFS(prev,off), b=PPU_LFS(next,off);
+        if(i==3 && fabsf(b-a)>100.0f) return; /* respawn or teleport */
+        float delta=b-a;
+        m[i][j]=a+delta*alpha;
+        // A linear position track produces a step in derived velocity at
+        // each tick. Match endpoint derivatives across adjacent segments.
+        if(i==3) m[i][j]+=alpha*(1-alpha)*(
+            (1-alpha)*(tangent[0][j]-delta)-alpha*(tangent[1][j]-delta));
+    }
+    for(int i=0;i<3;i++){
+        for(int k=0;k<i;k++){
+            float dot=0;
+            for(int j=0;j<3;j++) dot+=m[i][j]*m[k][j];
+            for(int j=0;j<3;j++) m[i][j]-=dot*m[k][j];
+        }
+        float len=0;
+        for(int j=0;j<3;j++) len+=m[i][j]*m[i][j];
+        if(!(len>0.5f && len<1.5f)) return;
+        float scale=1.0f/sqrtf(len);
+        for(int j=0;j<3;j++) m[i][j]*=scale;
+    }
+    for(int i=0;i<4;i++) for(int j=0;j<3;j++)
+        PPU_STFS(out,i*16+j*4,m[i][j]);
+
+    // The flight path marker needs the movement direction, independent
+    // of the aircraft's forward axis during a turn.
+    float v[3], len=0;
+    for(int j=0;j<3;j++){
+        float a=PPU_LFS(prev,64+j*4), b=PPU_LFS(next,64+j*4);
+        v[j]=a+(b-a)*alpha;
+        len+=v[j]*v[j];
+    }
+    if(len>0.5f && len<1.5f){
+        float scale=1.0f/sqrtf(len);
+        for(int j=0;j<3;j++) PPU_STFS(direction,j*4,v[j]*scale);
+    }
+}
+
+static void flight_strip_undo(uint8_t* pose, const uint8_t* undo){
+    float u[3][3], p[3][4];
+    for(int i=0;i<3;i++){
+        float len=0;
+        for(int j=0;j<3;j++){
+            u[i][j]=PPU_LFS(undo,i*16+j*4);
+            len+=u[i][j]*u[i][j];
+        }
+        if(!(len>0.5f && len<1.5f)) return;
+        for(int j=0;j<4;j++) p[i][j]=PPU_LFS(pose,i*16+j*4);
+    }
+    for(int i=0;i<3;i++){
+        for(int j=0;j<4;j++){
+            float v=p[0][j]*u[i][0]+p[1][j]*u[i][1]+p[2][j]*u[i][2];
+            PPU_STFS(pose,i*16+j*4,v);
+        }
+    }
+}
+
+float ppu_hit_step_scale(float dt){
+    if(!(dt > 0.0f)) return 0.0f;
+    float s = dt * 30.0f;
+    return s > 3.0f ? 3.0f : s;
+}
+
+float ppu_hit_damp(float vel, float damp, float dt){
+    if(damp <= 0.0f) return vel;
+    if(damp >= 1.0f) return 0.0f;
+    return vel * powf(1.0f - damp, ppu_hit_step_scale(dt));
+}
+
+/* Flight combines per-tick turn drag, cruise recovery and orientation
+   projection. Keep those operations together at the original simulation
+   rate. Use the aircraft's own dt so slow motion and pauses still apply. */
+void ppu_flight_update(PPUContext* ctx, uint8_t* base, PPCFunc update){
+    double dt = ctx->f[1];
+    if(!ppu_gcm_extended_frame_rate() || !(dt > 0.0) || dt > 0.25){
+        update(ctx, base);
+        return;
+    }
+    typedef struct {
+        uint32_t plane, frame, owner;
+        double ticks;
+        uint8_t prev[76], next[76], shown[76]; // pose and unit direction
+        float tangent[2][3], displacement[3];
+        int has_segment;
+    } FlightClock;
+    static __declspec(thread) FlightClock clocks[64];
+    uint32_t plane = (uint32_t)ctx->r[3];
+    uint32_t frame = PPU_LW(base, 0xe9446c);
+    FlightClock* clock = NULL;
+    for(unsigned i = 0; i < 64; ++i){
+        if(clocks[i].plane == plane){ clock = &clocks[i]; break; }
+        if(!clock && (!clocks[i].plane || frame - clocks[i].frame > 2))
+            clock = &clocks[i];
+    }
+    if(!clock){ update(ctx, base); return; }
+    uint32_t owner = PPU_LW(base,plane+0x44);
+    if(!owner || owner != plane-0x30a0 || PPU_LW(base,plane+5768)==2){
+        update(ctx,base);
+        return;
+    }
+    // Both flight paths publish to owner+0x70. Restore only if the game
+    // hasn't replaced that pose (e.g. a reset or a scripted camera cut).
+    // Visual-only rotations (sway, pitch, hit recoil) are applied after this
+    // call and recorded as their inverse in plane+0x1600 for the next tick's
+    // flight update to strip. Keep clock->next/prev free of those offsets and
+    // hide plane+0x1600 during fixed-step updates so they are never stripped
+    // from an already-clean pose (or stripped multiple times), then restore
+    // plane+0x1600 for the caller's prev_pose undo pass.
+    uint8_t* pose=base+owner+0x70;
+    uint8_t* direction=base+plane+0x8f0;
+    uint8_t* undo=base+plane+0x1600;
+    uint8_t saved_undo[48];
+    memcpy(saved_undo,undo,sizeof(saved_undo));
+    int reset=clock->plane != plane || clock->owner != owner || frame-clock->frame > 2;
+    if(reset) clock->ticks=0.0;
+    if(reset || memcmp(pose+48,clock->shown+48,12)){
+        clock->owner=owner;
+        clock->has_segment=0;
+        memset(clock->tangent,0,sizeof(clock->tangent));
+        memcpy(clock->next,pose,64);
+        flight_strip_undo(clock->next,saved_undo);
+        memcpy(clock->prev,clock->next,64);
+        memcpy(pose,clock->next,64);
+    } else memcpy(pose,clock->next,64);
+    // Never feed the displayed direction back into turn drag.
+    if(!clock->has_segment || memcmp(direction,clock->shown+64,12)){
+        memcpy(clock->next+64,direction,12);
+        memcpy(clock->prev+64,direction,12);
+    } else memcpy(direction,clock->next+64,12);
+    clock->plane = plane;
+    clock->frame = frame;
+    clock->ticks += dt * 30.0;
+    int steps = (int)clock->ticks;
+    clock->ticks -= steps;
+    if(steps > 0){
+        memset(undo,0,sizeof(saved_undo));
+        PPU_STFS(undo,0,1.0f);
+        PPU_STFS(undo,20,1.0f);
+        PPU_STFS(undo,40,1.0f);
+    }
+    uint64_t toc = ctx->r[2], arg4 = ctx->r[4], arg5 = ctx->r[5], lr = ctx->lr;
+    for(int i = 0; i < steps; ++i){
+        ctx->r[2] = toc;
+        ctx->r[3] = plane;
+        ctx->r[4] = arg4;
+        ctx->r[5] = arg5;
+        ctx->lr = lr;
+        ctx->f[1] = 1.0f / 30.0f;
+        memcpy(clock->prev,pose,64);
+        memcpy(clock->prev+64,direction,12);
+        update(ctx, base);
+        memcpy(clock->next,pose,64);
+        memcpy(clock->next+64,direction,12);
+        for(int j=0;j<3;j++){
+            int off=48+4*j;
+            float d=PPU_LFS(pose,off)-PPU_LFS(clock->prev,off);
+            float change=d-clock->displacement[j];
+            if(clock->has_segment && fabsf(change)<10.0f){
+                clock->tangent[0][j]=clock->tangent[1][j];
+                clock->tangent[1][j]=d+0.5f*change;
+            } else clock->tangent[0][j]=clock->tangent[1][j]=d;
+            clock->displacement[j]=d;
+        }
+        clock->has_segment=1;
+    }
+    if(steps > 0) memcpy(undo,saved_undo,sizeof(saved_undo));
+    flight_pose(pose,clock->prev,clock->next,(float)clock->ticks,clock->tangent,direction);
+    memcpy(clock->shown+64,direction,12);
+    memcpy(clock->shown,pose,64);
+}
+
+/* Menu shots have both a sequence clock and integer per-track counters.
+   Tick the entire player together so the camera never outruns the cut. */
+void ppu_menu_camera_update(PPUContext* ctx, uint8_t* base, PPCFunc update){
+    static double owed;
+    static uint32_t last_frame;
+    if(!ppu_gcm_extended_frame_rate()){
+        update(ctx, base);
+        return;
+    }
+    uint32_t frame = PPU_LW(base, 0xe9446c);
+    int steps = 1;
+    if(frame - last_frame > 2) owed = 0.0;
+    else steps = ppu_ui_whole_frames(&owed);
+    last_frame = frame;
+
+    uint64_t toc = ctx->r[2], player = ctx->r[3], lr = ctx->lr;
+    for(int i = 0; i < steps; i++){
+        ctx->r[2] = toc;
+        ctx->r[3] = player;
+        ctx->lr = lr;
+        update(ctx, base);
+    }
+}
+
 static int scene_held;
 static int scene_timed;
 
@@ -2821,6 +3045,7 @@ static long long gcm_flip_period(long long ticks_per_second){
 
 void   rsxd_bench_reset(void);
 void   rsxd_guest_sync(void);
+int    rsxd_compute_mlaa(uint32_t ea);
 double rsxd_bench_line(char* out, size_t cap, int frames);
 
 static uint32_t* g_bench_us;
@@ -2919,7 +3144,7 @@ static void gcm_call_guest(uint32_t opd, uint64_t arg){
     free(c);
 }
 typedef struct {
-    uint32_t cause, chain, job_list, sequence, label, done, count;
+    uint32_t cause, chain, job_list, sequence, label, done, count, descriptor;
     uint32_t submitted[16], result_count;
     DWORD started;
     int callback_enabled, reported;
@@ -2929,7 +3154,11 @@ static __declspec(thread) MlaaTrace* mlaa_callback_trace;
 
 int ppu_mlaa_has_input(void){
     static int on=-1;
-    if(on<0) on=config_advanced("PS3_RSX_WB")?1:0;
+    if(on<0){
+        const char* value=config_tuning("Optimizations", "SPU_MLAA");
+        if(value) on=strcmp(value,"0")!=0;
+        else on=config_advanced("PS3_RSX_WB")?1:0;
+    }
     return on;
 }
 
@@ -2972,8 +3201,25 @@ static int gcm_trace_mlaa(MlaaTrace* t, uint32_t opd, uint32_t cause, int callba
        PPU_LW(g_base,desc+8)!=done) return 0;
     uint32_t label=PPU_LW(g_base,desc+4);
     if(!gcm_label_ea || label<gcm_label_ea || label-gcm_label_ea>=0x4000 || (label&15)) return 0;
-    *t=(MlaaTrace){.cause=cause,.chain=chain,.job_list=job_list,.sequence=PPU_LW(g_base,desc),
+    *t=(MlaaTrace){.cause=cause,.descriptor=desc,.chain=chain,.job_list=job_list,.sequence=PPU_LW(g_base,desc),
         .label=label,.done=done,.count=count,.started=GetTickCount(),.callback_enabled=callback_enabled};
+    return 1;
+}
+
+/* Only replace the four in-place NPUB31347 jobs. The queue orders all
+   consumers of this surface. The CPU sees the request and label only. */
+static int gcm_compute_mlaa(MlaaTrace* t){
+    if(t->count!=4 || t->label!=gcm_label_ea+0x820) return 0;
+    uint32_t desc=t->descriptor;
+    if(!desc || (uint64_t)desc+36>g_size ||
+       PPU_LW(g_base,desc+28)!=0x04800288 ||
+       PPU_LW(g_base,desc+32)!=0x12000104) return 0;
+    uint32_t ea=PPU_LW(g_base,desc+12);
+    if(ea!=PPU_LW(g_base,desc+16) || !rsxd_compute_mlaa(ea)) return 0;
+    PPU_STW(g_base,t->label,t->sequence);
+    MemoryBarrier();
+    PPU_STW(g_base,t->done,1);
+    t->cause=0;
     return 1;
 }
 
@@ -3208,7 +3454,8 @@ static DWORD WINAPI gcm_vblank_main(LPVOID p){
                             if(nocb<0) nocb=config_advanced("PS3_GCM_NOUSERCB")?1:0;
                             if(gcm_trace_mlaa(&mlaa,gcm_user_handler_opd,arg,!nocb))
                                 mlaa_callback_trace=&mlaa;
-                            if(!nocb) gcm_call_guest(gcm_user_handler_opd,arg);
+                            if(!nocb && (!mlaa_callback_trace || !gcm_compute_mlaa(&mlaa)))
+                                gcm_call_guest(gcm_user_handler_opd,arg);
                             mlaa_callback_trace=NULL;
                         }
                         else if(m==0xe924||m==0xe944){
@@ -3924,6 +4171,76 @@ static void sysutil_call_guest(uint32_t opd, uint64_t a, uint64_t b, uint64_t c3
     sysutil_call_guest5(opd,a,b,c3,0,0);
 }
 
+/* AVC2 voice transport is not emulated. ACI still waits for the async
+   lifecycle callbacks before it can submit Matching2 LeaveRoom. */
+enum { AVC2_LOADED=1, AVC2_UNLOADED=3, AVC2_JOINED=5, AVC2_LEFT=7 };
+typedef struct { uint32_t callback, argument, event; } Avc2Completion;
+static Avc2Completion avc2_queue[8];
+static unsigned avc2_count;
+static uint32_t avc2_callback, avc2_argument;
+
+static int avc2_request(const char* name, PPUContext* ctx){
+    unsigned event;
+    if(IS("cellSysutilAvc2LoadAsync")) event=AVC2_LOADED;
+    else if(IS("cellSysutilAvc2UnloadAsync")) event=AVC2_UNLOADED;
+    else if(IS("cellSysutilAvc2JoinChatRequest")) event=AVC2_JOINED;
+    else if(IS("cellSysutilAvc2LeaveChatRequest")) event=AVC2_LEFT;
+    else return 0;
+
+    EnterCriticalSection(&g_lock);
+    if(avc2_count==ARRAYSIZE(avc2_queue) ||
+       (event==AVC2_LOADED ? !(uint32_t)R(5) : !avc2_callback)){
+        R(3)=(uint32_t)-1;
+    } else {
+        if(event==AVC2_LOADED){
+            avc2_callback=(uint32_t)R(5);
+            avc2_argument=(uint32_t)R(6);
+        }
+        avc2_queue[avc2_count++]=(Avc2Completion){avc2_callback,avc2_argument,event};
+        if(event==AVC2_UNLOADED) avc2_callback=avc2_argument=0;
+        R(3)=0;
+    }
+    LeaveCriticalSection(&g_lock);
+    return 1;
+}
+
+static void avc2_dispatch(void){
+    Avc2Completion next={0};
+    EnterCriticalSection(&g_lock);
+    if(avc2_count){
+        next=avc2_queue[0];
+        memmove(avc2_queue,avc2_queue+1,--avc2_count*sizeof *avc2_queue);
+    }
+    LeaveCriticalSection(&g_lock);
+    /* Defer reentrant requests until the next cellSysutilCheckCallback. */
+    if(next.callback) sysutil_call_guest(next.callback,next.event,0,next.argument);
+}
+
+static int rtc_valid_date(int year, int month, int day){
+    static const int lengths[]={31,28,31,30,31,30,31,31,30,31,30,31};
+    if(year<1 || year>9999 || month<1 || month>12 || day<1) return 0;
+    int leap=year%4==0 && (year%100!=0 || year%400==0);
+    return day<=lengths[month-1]+(month==2 && leap);
+}
+
+#define RTC_END_US 315537897600000000ll
+static int rtc_zone_shift(uint64_t us, int to_local, int64_t* shift){
+    const uint64_t epoch=50491123200000000ull;
+    if(us<epoch || us>=RTC_END_US) return 0;
+    ULARGE_INTEGER t;
+    t.QuadPart=(us-epoch)*10;
+    FILETIME ft={t.LowPart,t.HighPart};
+    SYSTEMTIME in,out;
+    if(!FileTimeToSystemTime(&ft,&in)) return 0;
+    if(to_local ? !SystemTimeToTzSpecificLocalTime(NULL,&in,&out)
+                : !TzSpecificLocalTimeToSystemTime(NULL,&in,&out)) return 0;
+    if(!SystemTimeToFileTime(&out,&ft)) return 0;
+    ULARGE_INTEGER result;
+    result.LowPart=ft.dwLowDateTime; result.HighPart=ft.dwHighDateTime;
+    *shift=((int64_t)result.QuadPart-(int64_t)t.QuadPart)/600000000ll;
+    return 1;
+}
+
 static int misc_hle(const char* name, PPUContext* ctx){
     if (IS("cellAudioInit")||IS("cellAudioQuit")){ R(3)=0; return 1; }
     if (IS("cellAudioPortOpen")){
@@ -4282,7 +4599,8 @@ static int misc_hle(const char* name, PPUContext* ctx){
     if (IS("cellRtcGetCurrentClock")||IS("cellRtcGetCurrentClockLocalTime")){
         uint32_t dt=(uint32_t)R(3);
         if(dt){
-            SYSTEMTIME st; GetSystemTime(&st);
+            SYSTEMTIME st;
+            if(IS("cellRtcGetCurrentClockLocalTime")) GetLocalTime(&st); else GetSystemTime(&st);
             PPU_STH(g_base,dt+0,st.wYear); PPU_STH(g_base,dt+2,st.wMonth); PPU_STH(g_base,dt+4,st.wDay);
             PPU_STH(g_base,dt+6,st.wHour); PPU_STH(g_base,dt+8,st.wMinute); PPU_STH(g_base,dt+10,st.wSecond);
             PPU_STW(g_base,dt+12,(uint32_t)st.wMilliseconds*1000u);
@@ -4290,7 +4608,11 @@ static int misc_hle(const char* name, PPUContext* ctx){
         R(3)=0; return 1; }
     if (IS("cellRtcConvertUtcToLocalTime")||IS("cellRtcConvertLocalTimeToUtc")){
         uint32_t in=(uint32_t)R(3), out=(uint32_t)R(4);
-        if(in&&out) PPU_STD(g_base,out,PPU_LD(g_base,in));
+        if(!in||!out||(uint64_t)in+8>g_size||(uint64_t)out+8>g_size){ R(3)=0x80510602u; return 1; }
+        uint64_t us=PPU_LD(g_base,in);
+        int64_t shift;
+        if(!rtc_zone_shift(us,IS("cellRtcConvertUtcToLocalTime"),&shift)){ R(3)=0x80510601u; return 1; }
+        PPU_STD(g_base,out,us+shift*60000000ll);
         R(3)=0; return 1;
     }
     if (IS("cellRtcGetTick")){
@@ -4331,6 +4653,140 @@ static int misc_hle(const char* name, PPUContext* ctx){
         R(3)=0; return 1;
     }
 
+    if (IS("cellRtcGetDayOfWeek")){
+        int64_t y=(int32_t)R(3), m=(int32_t)R(4), d=(int32_t)R(5);
+        if(!rtc_valid_date(y,m,d)){ R(3)=0x80510601u; return 1; }
+        y-= m<=2; int64_t era=(y>=0?y:y-399)/400; uint64_t yoe=(uint64_t)(y-era*400);
+        uint64_t doy=(153*(uint64_t)(m>2?m-3:m+9)+2)/5+(uint64_t)d-1;
+        uint64_t doe=yoe*365+yoe/4-yoe/100+doy;
+        int64_t days=era*146097+(int64_t)doe-306;
+        R(3)=(uint64_t)((days+1)%7); return 1;
+    }
+    if (IS("cellRtcTickAddSeconds")||IS("cellRtcTickAddMinutes")||IS("cellRtcTickAddHours")||
+        IS("cellRtcTickAddDays")||IS("cellRtcTickAddWeeks")){
+        uint32_t dst=(uint32_t)R(3), src=(uint32_t)R(4);
+        int64_t delta=(int64_t)R(5);
+        if(!dst||!src||(uint64_t)dst+8>g_size||(uint64_t)src+8>g_size){ R(3)=0x80510602u; return 1; }
+        int64_t scale=1000000ll;
+        if(IS("cellRtcTickAddMinutes")) scale*=60ll;
+        else if(IS("cellRtcTickAddHours")) scale*=3600ll;
+        else if(IS("cellRtcTickAddDays")) scale*=86400ll;
+        else if(IS("cellRtcTickAddWeeks")) scale*=604800ll;
+        uint64_t base_us=PPU_LD(g_base,src);
+        if(base_us>=RTC_END_US || delta < -(int64_t)base_us/scale ||
+           delta > (RTC_END_US-1-(int64_t)base_us)/scale){ R(3)=0x80510601u; return 1; }
+        int64_t res=(int64_t)base_us + delta * scale;
+        PPU_STD(g_base,dst,res<0?0ull:(uint64_t)res);
+        R(3)=0; return 1;
+    }
+    if (IS("cellRtcTickAddMonths")){
+        uint32_t dst=(uint32_t)R(3), src=(uint32_t)R(4);
+        int64_t add=(int64_t)(int32_t)R(5);
+        if(!dst||!src||(uint64_t)dst+8>g_size||(uint64_t)src+8>g_size){ R(3)=0x80510602u; return 1; }
+        uint64_t us=PPU_LD(g_base,src);
+        uint64_t days=us/86400000000ull, rem=us%86400000000ull;
+        int64_t z=(int64_t)days+306;
+        int64_t era=(z>=0?z:z-146096)/146097; uint64_t doe=(uint64_t)(z-era*146097);
+        uint64_t yoe=(doe-doe/1460+doe/36524-doe/146096)/365;
+        int64_t y=(int64_t)yoe+era*400;
+        uint64_t doy=doe-(365*yoe+yoe/4-yoe/100);
+        uint64_t mp=(5*doy+2)/153; int64_t d=(int64_t)(doy-(153*mp+2)/5+1), m=(int64_t)(mp<10?mp+3:mp-9);
+        if(m<=2) y++;
+        int64_t total_m=(y-1)*12+(m-1)+add;
+        if(us>=RTC_END_US||total_m<0||total_m>=9999*12){ R(3)=0x80510601u; return 1; }
+        y=total_m/12+1; m=total_m%12+1;
+        static const int mdays[12]={31,28,31,30,31,30,31,31,30,31,30,31};
+        int maxd=mdays[m-1]+(m==2&&((y%4==0&&y%100!=0)||y%400==0)?1:0);
+        if(d>maxd) d=maxd;
+        int64_t y2=y-(m<=2); int64_t era2=(y2>=0?y2:y2-399)/400; uint64_t yoe2=(uint64_t)(y2-era2*400);
+        uint64_t doy2=(153*(uint64_t)(m>2?m-3:m+9)+2)/5+(uint64_t)d-1;
+        uint64_t doe2=yoe2*365+yoe2/4-yoe2/100+doy2;
+        int64_t days2=era2*146097+(int64_t)doe2-306;
+        PPU_STD(g_base,dst,(uint64_t)days2*86400000000ull+rem);
+        R(3)=0; return 1;
+    }
+    if (IS("cellRtcParseDateTime")){
+        uint32_t tk=(uint32_t)R(3), str=(uint32_t)R(4);
+        if(!tk||!str||(uint64_t)tk+8>g_size||str>=g_size){ R(3)=0x80510602u; return 1; }
+        size_t maxn=(size_t)(g_size-str); if(maxn>128) maxn=128;
+        const char* s=(const char*)(g_base+str);
+        if(!memchr(s,0,maxn)){ R(3)=0x80510601u; return 1; }
+        int yr=0, mo=0, da=0, hh=0, mm=0, ss=0, n=0;
+        if(sscanf(s,"%4d-%2d-%2d%*1[Tt ]%2d:%2d:%2d%n",&yr,&mo,&da,&hh,&mm,&ss,&n)<6 &&
+           sscanf(s,"%4d/%2d/%2d%*1[Tt ]%2d:%2d:%2d%n",&yr,&mo,&da,&hh,&mm,&ss,&n)<6){
+            R(3)=0x80510601u; return 1;
+        }
+        if(!rtc_valid_date(yr,mo,da)||hh<0||hh>23||mm<0||mm>59||ss<0||ss>60){
+            R(3)=0x80510601u; return 1;
+        }
+        const char* p=s+n;
+        uint64_t frac_us=0;
+        if(*p=='.'){
+            p++;
+            uint64_t place=100000ull;
+            while(*p>='0'&&*p<='9'){
+                if(place){ frac_us+=(uint64_t)(*p-'0')*place; place/=10; }
+                p++;
+            }
+        }
+        int64_t tz_min=0;
+        if(*p=='+'||*p=='-'){
+            int sign=(*p=='-')?-1:1; p++;
+            size_t len=strlen(p);
+            if(!((len==5 && p[2]==':') || len==4) ||
+               strspn(p,"0123456789")<2 || strspn(p+len-2,"0123456789")!=2){
+                R(3)=0x80510601u; return 1;
+            }
+            int tzh=10*(p[0]-'0')+p[1]-'0', tzm=10*(p[len-2]-'0')+p[len-1]-'0';
+            if(tzh>23 || tzm>59){ R(3)=0x80510601u; return 1; }
+            tz_min=sign*(tzh*60+tzm);
+        } else if(*p && strcmp(p,"Z") && strcmp(p,"z")){ R(3)=0x80510601u; return 1; }
+        int64_t y=yr-(mo<=2); int64_t era=(y>=0?y:y-399)/400; uint64_t yoe=(uint64_t)(y-era*400);
+        uint64_t doy=(153*(uint64_t)(mo>2?mo-3:mo+9)+2)/5+(uint64_t)da-1;
+        uint64_t doe=yoe*365+yoe/4-yoe/100+doy;
+        int64_t days=era*146097+(int64_t)doe-306;
+        int64_t us=days*86400000000ll + (int64_t)hh*3600000000ll + (int64_t)mm*60000000ll
+                   + (int64_t)ss*1000000ll + (int64_t)frac_us - tz_min*60000000ll;
+        if(us<0 || us>=RTC_END_US){ R(3)=0x80510601u; return 1; }
+        PPU_STD(g_base,tk,(uint64_t)us);
+        R(3)=0; return 1;
+    }
+    if (IS("cellRtcFormatRfc3339")||IS("cellRtcFormatRfc3339LocalTime")){
+        uint32_t out=(uint32_t)R(3), tk=(uint32_t)R(4);
+        int tz_min=IS("cellRtcFormatRfc3339")?(int32_t)R(5):0;
+        if(!out||!tk||(uint64_t)out+32>g_size||(uint64_t)tk+8>g_size){ R(3)=0x80510602u; return 1; }
+        uint64_t tick=PPU_LD(g_base,tk);
+        int64_t shift=tz_min;
+        if(tick>=RTC_END_US || shift < -1439 || shift > 1439 ||
+           (IS("cellRtcFormatRfc3339LocalTime") && !rtc_zone_shift(tick,1,&shift))){
+            R(3)=0x80510601u; return 1;
+        }
+        tz_min=(int)shift;
+        int64_t us=(int64_t)tick+shift*60000000ll;
+        if(us<0 || us>=RTC_END_US){ R(3)=0x80510601u; return 1; }
+        uint64_t days=(uint64_t)us/86400000000ull, rem=(uint64_t)us%86400000000ull;
+        int64_t z=(int64_t)days+306;
+        int64_t era=(z>=0?z:z-146096)/146097; uint64_t doe=(uint64_t)(z-era*146097);
+        uint64_t yoe=(doe-doe/1460+doe/36524-doe/146096)/365;
+        int64_t y=(int64_t)yoe+era*400;
+        uint64_t doy=doe-(365*yoe+yoe/4-yoe/100);
+        uint64_t mp=(5*doy+2)/153, d=doy-(153*mp+2)/5+1, m=mp<10?mp+3:mp-9;
+        if(m<=2) y++;
+        unsigned hh=(unsigned)(rem/3600000000ull), mm=(unsigned)(rem/60000000ull%60);
+        unsigned ss=(unsigned)(rem/1000000ull%60), cs=(unsigned)((rem%1000000ull)/10000ull);
+        char buf[40];
+        if(tz_min==0)
+            snprintf(buf,sizeof buf,"%04lld-%02llu-%02lluT%02u:%02u:%02u.%02uZ",(long long)y,(unsigned long long)m,(unsigned long long)d,hh,mm,ss,cs);
+        else {
+            int az=tz_min<0?-tz_min:tz_min;
+            snprintf(buf,sizeof buf,"%04lld-%02llu-%02lluT%02u:%02u:%02u.%02u%c%02d:%02d",
+                     (long long)y,(unsigned long long)m,(unsigned long long)d,hh,mm,ss,cs,tz_min<0?'-':'+',az/60,az%60);
+        }
+        memcpy(g_base+out,buf,strlen(buf)+1);
+        R(3)=0; return 1;
+    }
+
+    if (!strncmp(name,"cellSysutilAvc2",15) && avc2_request(name,ctx)) return 1;
     if (IS("cellSysutilRegisterCallback")){
         uint32_t s=(uint32_t)R(3)&3; g_sucb[s]=(uint32_t)R(4); g_suarg[s]=(uint32_t)R(5);
         fprintf(stderr,"[SYSUTIL] cb slot %u = opd 0x%x arg 0x%x\n",s,g_sucb[s],g_suarg[s]);
@@ -4357,6 +4813,7 @@ static int misc_hle(const char* name, PPUContext* ctx){
     }
     if (IS("cellWebBrowserShutdown")) { g_browser_event=BROWSER_SHUTDOWN; R(3)=0; return 1; }
     if (IS("cellSysutilCheckCallback")){
+        avc2_dispatch();
         if(g_netstart_phase==1){ sysutil_push(0x0801,0); g_netstart_phase=2; g_netstart_t0=GetTickCount(); }
         else if(g_netstart_phase==2){
             enum RpcnStatus rpcn = rpcn_status();
@@ -4591,6 +5048,35 @@ static int misc_hle(const char* name, PPUContext* ctx){
         else R(3) = _strnicmp((char*)g_base+a,(char*)g_base+b,17) ? 0x8002ab0fu : 0;
         return 1;
     }
+    /* Simulated bandwidth for the guest. No external throughput probe. */
+    { static volatile LONG bw_status;
+      if (IS("sceNpUtilBandwidthTestInitStart")) {
+          InterlockedExchange(&bw_status, 2);
+          R(3) = 0; return 1;
+      }
+      if (IS("sceNpUtilBandwidthTestGetStatus")) {
+          R(3) = (uint64_t)(uint32_t)InterlockedCompareExchange(&bw_status, 0, 0);
+          return 1;
+      }
+      if (IS("sceNpUtilBandwidthTestShutdown")) {
+          uint32_t out = (uint32_t)R(3);
+          if (out && (uint64_t)out + 24 <= g_size) {
+              double bps = 100000000.0;
+              uint64_t bits; memcpy(&bits, &bps, 8);
+              PPU_STD(g_base, out + 0, bits);
+              PPU_STD(g_base, out + 8, bits);
+              PPU_STW(g_base, out + 16, 0);
+              PPU_STW(g_base, out + 20, 0);
+          }
+          InterlockedExchange(&bw_status, 0);
+          R(3) = 0; return 1;
+      }
+      if (IS("sceNpUtilBandwidthTestAbort")) {
+          InterlockedExchange(&bw_status, 0);
+          R(3) = 0; return 1;
+      }
+    }
+
     if (signaling_hle(name,ctx,g_base,g_size)) return 1;
     if (game_matching_hle(name,ctx,g_base,g_size)) return 1;
     if (IS("sceNpMatching2CreateContext")){
@@ -4971,6 +5457,11 @@ static int fiber_hle(const char* name, PPUContext* ctx){
 #define SYS_SPU_THREAD_EVENT_USER_KEY 0xFFFFFFFF53505501ull
 static int spu_intr_route(SpuThread* st, uint32_t intr, uint32_t data1){
     uint32_t code = intr>>24, data0 = intr&0xffffff;
+    static __declspec(thread) int event_log = -1;
+    if(event_log < 0){
+        const char* value = config_tuning("Optimizations", "SPU_EVENT_LOG");
+        event_log = value && strcmp(value, "0") != 0;
+    }
     if (code==128 || code==192){
         uint32_t bit = data0 & 63;
         { static uint32_t dbg=0xffffffffu;
@@ -4981,16 +5472,17 @@ static int spu_intr_route(SpuThread* st, uint32_t intr, uint32_t data1){
                       (unsigned long)GetTickCount(),data1,bit,(void*)st,
                       spu_thread_pc(st)); }
         EvFlag* f = evf_lock(data1);
-        static volatile long n; long k=InterlockedIncrement(&n);
+        static volatile long n;
+        long k = event_log ? InterlockedIncrement(&n) : 0;
         if (f){
             f->bits |= 1ull<<bit;
             f->last_set_tid=~0ull; f->last_set_tick=GetTickCount();
             if(g_evfprof>0){ int hw=0; for(int i=0;i<6;i++) if(f->w[i].tid){hw=1;break;}
                 if(hw){ LARGE_INTEGER q; QueryPerformanceCounter(&q); f->p_set_qpc=q.QuadPart; } }
             WakeAllConditionVariable(&f->cv); LeaveCriticalSection(&f->cs);
-            if(k<=32||(k%4096)==0) fprintf(stderr,"[SPU-EVF] %lu set id=0x%x bit=%u (n=%ld)\n",
+            if(event_log && (k<=32||(k%4096)==0)) fprintf(stderr,"[SPU-EVF] %lu set id=0x%x bit=%u (n=%ld)\n",
                                   (unsigned long)GetTickCount(),data1,bit,k);
-        } else if (k<=32)
+        } else if (event_log && k<=32)
             fprintf(stderr,"[SPU-EVF] set id=0x%x bit=%u: no such flag\n",data1,bit);
         return 1;
     }
@@ -5011,10 +5503,13 @@ static int spu_intr_route(SpuThread* st, uint32_t intr, uint32_t data1){
             if (want_ack){ spu_push_inmbox(st, LV2_ESRCH); return 1; }
             return 0;
         }
-        static volatile long nlog=0;
-        long k=InterlockedIncrement(&nlog);
-        if(k<=12||(k%64)==0) fprintf(stderr,"[SPU-EV] %lu spup=%u data0=0x%x data1=0x%x -> q=0x%x (n=%ld)\n",
-                              (unsigned long)GetTickCount(),spup,data0,data1,g->spup_q[spup],k);
+        if(event_log){
+            static volatile long nlog=0;
+            long k=InterlockedIncrement(&nlog);
+            if(k<=12||(k%64)==0)
+                fprintf(stderr,"[SPU-EV] %lu spup=%u data0=0x%x data1=0x%x -> q=0x%x (n=%ld)\n",
+                        (unsigned long)GetTickCount(),spup,data0,data1,g->spup_q[spup],k);
+        }
         if (want_ack) spu_push_inmbox(st, 0);
         return 1;
     }

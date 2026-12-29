@@ -1,0 +1,51 @@
+#version 450
+// Input and output are disjoint packed BGRA8 planes. Preserve alpha exactly.
+layout(local_size_x=16, local_size_y=16) in;
+layout(push_constant) uniform Size { ivec2 size; };
+layout(std430,binding=0) buffer Pixels { uint pixel[]; };
+
+uint indexOf(ivec2 p) {
+    p=clamp(p,ivec2(0),size-1);
+    return uint(p.y*size.x+p.x);
+}
+vec3 rgb(ivec2 p) { return unpackUnorm4x8(pixel[indexOf(p)]).zyx; }
+// Keep half-contrast ties deterministic across GPU implementations.
+float luma(vec3 c) { return dot(round(c*255.0),vec3(2126,7152,722)); }
+
+// Follow a signed edge in either tangent direction. A step on this
+// pixel's side of the edge contributes coverage, a straight run does not.
+float endpoint(ivec2 p, ivec2 n, ivec2 t, float y, float delta) {
+    float threshold=0.5*abs(delta);
+    for(int i=1;i<=8;i++) {
+        p+=t;
+        if(any(lessThan(p,ivec2(0))) || any(greaterThanEqual(p,size))) break;
+        float a=luma(rgb(p)), b=luma(rgb(p+n));
+        if((b-a)*sign(delta)<threshold)
+            return (a-y)*sign(delta)>threshold ? float(i) : -float(i);
+    }
+    return -9.0;
+}
+void main() {
+    ivec2 p=ivec2(gl_GlobalInvocationID.xy);
+    if(any(greaterThanEqual(p,size))) return;
+    uint k=indexOf(p), raw=pixel[k];
+    vec3 c=unpackUnorm4x8(raw).zyx;
+    float y=luma(c), best=0.0;
+    vec3 neighbor=c;
+    const ivec2 dirs[4]=ivec2[](ivec2(1,0),ivec2(-1,0),ivec2(0,1),ivec2(0,-1));
+    for(int d=0;d<4;d++) {
+        ivec2 n=dirs[d], t=ivec2(n.y,n.x);
+        vec3 q=rgb(p+n);
+        float delta=luma(q)-y;
+        if(25*int(abs(delta))<max(2550000,3*int(max(y,y+delta)))) continue;
+        float a=endpoint(p,n,t,y,delta), b=endpoint(p,n,-t,y,delta);
+        float span=abs(a)+abs(b)-1.0;
+        // Integrate the triangular area from a corner to the midpoint.
+        float nearEnd=(abs(a)<=abs(b))?a:b;
+        if(nearEnd<0.0 || span<2.0) continue;
+        float weight=0.5-(nearEnd-0.5)/span;
+        if(weight>best){ best=weight; neighbor=q; }
+    }
+    uint result=packUnorm4x8(vec4(mix(c,neighbor,best).zyx,0));
+    pixel[uint(size.x*size.y)+k]=(raw&0xff000000u)|result;
+}

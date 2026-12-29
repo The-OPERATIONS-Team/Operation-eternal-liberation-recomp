@@ -1,4 +1,5 @@
 #include "vp_spirv.h"
+#include "config.h"
 #include "vp_decode.h"
 #include "spv.h"
 #include "vr.h"
@@ -278,7 +279,8 @@ int vp_translate(const VpProgram* p, uint32_t* out, int cap,
         br_tgt[i]=(int)t; has_branch=1;
         if(t<=i) needs_loop=1;
     }
-    if(has_branch){
+    const char* dump = has_branch ? config_advanced("RSX_VPBR_DUMP") : NULL;
+    if(dump && !strcmp(dump, "1")){
         static uint32_t seen[32]; static int nseen;
         uint32_t hsh=2166136261u;
         for(int i=0;i<nins;i++) for(int k=0;k<4;k++){

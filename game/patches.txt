@@ -23,6 +23,7 @@
 0x001a9df0 0xec0041fa guard extern int ppu_gcm_extended_frame_rate(void); extern double ppu_ui_frame_step(void); if (ppu_gcm_extended_frame_rate()) ctx->f[0] = (float)((ctx->f[0] * ctx->f[7] + ctx->f[8]) * ppu_ui_frame_step());
 0x0028fa14 0xfc20f890 guard extern int ppu_scene_hold(PPUContext*); if (ppu_scene_hold(ctx)) goto loc_28fde8;
 0x0029f564 0x4bff03cd replace extern int ppu_scene_update(PPUContext*, uint8_t*, PPCFunc); ctx->lr = 0x29f568ull; if (ppu_scene_update(ctx, base, sub_28f930)) goto loc_29f680;
+0x003de8cc 0x48594395 replace extern void ppu_menu_camera_update(PPUContext*, uint8_t*, PPCFunc); ctx->lr = 0x3de8d0ull; ppu_menu_camera_update(ctx, base, sub_972c60);
 0x00824ee8 0x39290001 guard extern int ppu_gcm_extended_frame_rate(void); if (ppu_gcm_extended_frame_rate()) ctx->r[9] = 2;
 0x0024ab64 0x380000b0 guard extern int ppu_vr_widen_culling(const PPUContext*, uint8_t*); if (ppu_vr_widen_culling(ctx, base)) ctx->r[0] = 0xb0;
 0x004c13a8 0xe8410028 replace extern void ppu_vr_follow_head(uint8_t*); ctx->r[2] = PPU_LD(base, (uint32_t)(ctx->r[1] + 40)); ppu_vr_follow_head(base);
@@ -39,3 +40,45 @@
 0x004b8938 0x81220c58 replace extern void ppu_vr_tag_text(const PPUContext*, uint8_t*); ppu_vr_tag_text(ctx, base); ctx->r[9] = PPU_LW(base, (uint32_t)(ctx->r[2] + 3160));
 0x004bba20 0x801e0000 replace extern uint32_t ppu_vr_begin_text(const PPUContext*, uint8_t*); ctx->r[0] = ppu_vr_begin_text(ctx, base);
 0x004bbea0 0x3d300001 replace extern void ppu_vr_end_texts(const PPUContext*, uint8_t*); ppu_vr_end_texts(ctx, base); ctx->r[9] = ctx->r[16] + 65536;
+0x006157f0 0x4801612d replace extern void ppu_flight_update(PPUContext*, uint8_t*, PPCFunc); ctx->lr = 0x6157f4ull; ppu_flight_update(ctx, base, sub_62b91c);
+0x000e19f0 0x38600000 guard extern int ppu_oel_debug(void); if (ppu_oel_debug()) ctx->r[3] = 1;
+0x000e1bb4 0x4bfadc4d guard extern int ppu_oel_debug(void); if (ppu_oel_debug()) ctx->r[3] = 1;
+0x000e1a6c 0x4bfadda5 guard extern int ppu_oel_debug(void); if (ppu_oel_debug()) ctx->r[3] = 1;
+0x000e1190 0x38600000 guard extern int ppu_oel_debug(void); if (ppu_oel_debug()) ctx->r[3] = 1;
+0x001274c0 0x409e0038 guard extern int ppu_campaign_cleared(void); if (ppu_campaign_cleared()) goto loc_1274f8;
+0x0012750c 0x419effb8 guard extern int ppu_campaign_cleared(void); if (ppu_campaign_cleared()) {}
+0x00127530 0x4bfa33d1 guard extern int ppu_campaign_cleared(void); if (ppu_campaign_cleared()) ctx->r[3] = 8;
+0x0012759c 0x4bfa3419 guard extern int ppu_campaign_cleared(void); if (ppu_campaign_cleared()) ctx->r[3] = 1;
+0x00127640 0x4bfa3415 guard extern int ppu_campaign_cleared(void); if (ppu_campaign_cleared()) ctx->r[3] = 1;
+0x002a33ac 0xc3e90054 replace ; extern int ppu_long_missions(void); const int long_mission = ppu_long_missions(); ctx->f[31] = long_mission ? 1800.0 : PPU_LFS(base,(uint32_t)(ctx->r[9]+84));
+0x002a36f4 0xefe00372 guard if (long_mission) ctx->f[31] = 1800.0;
+0x002a33d0 0x409e02a4 guard if (long_mission) {}
+0x00505be0 0xc3ff0140 guard extern int ppu_no_camera_shake(void); if (ppu_no_camera_shake()) ctx->f[31] = 0.0;
+0x004fcc20 0x1000080a guard extern int ppu_no_camera_shake(void); if (ppu_no_camera_shake()) {}
+0x0054b4a8 0x7c2100ce guard extern int ppu_no_camera_shake(void); if (ppu_no_camera_shake()) goto loc_54b850;
+0x0071b414 0x409d0030 guard extern int ppu_solo_sortie(void); if (ppu_solo_sortie()) {}
+0x0071b9a8 0x409e0020 guard extern int ppu_solo_sortie(void); if (ppu_solo_sortie()) goto loc_71b9c8;
+0x003c40d4 0x48000350 guard extern int ppu_solo_sortie(void); if (ppu_solo_sortie()) {}
+0x003c4164 0x409d02c0 guard extern int ppu_solo_sortie(void); if (ppu_solo_sortie()) {}
+0x003c4428 0x38600002 guard extern int ppu_solo_sortie(void); if (ppu_solo_sortie()) ctx->r[3] = 1;
+0x003bb0c4 0xf821fb51 guard extern int ppu_solo_sortie(void); if (ppu_solo_sortie()) { ctx->r[3] = 0; return; }
+0x00099c0c 0xf821ff71 guard extern int ppu_solo_sortie(void); if (ppu_solo_sortie()) { ctx->r[3] = 1; return; }
+0x0071f920 0xf821ff91 guard extern int ppu_solo_sortie(void); if (ppu_solo_sortie()) { ctx->r[3] = 1; return; }
+0x0071fa28 0xf821ff91 guard extern int ppu_solo_sortie(void); if (ppu_solo_sortie()) { ctx->r[3] = 1; return; }
+0x003b9a9c 0xf821ff81 guard extern int ppu_solo_sortie(void); if (ppu_solo_sortie()) { ctx->r[3] = 1; return; }
+0x003c3728 0x419d0024 guard extern int ppu_solo_sortie(void); if (ppu_solo_sortie()) goto loc_3c374c;
+0x003c389c 0x419efe90 guard extern int ppu_solo_sortie(void); if (ppu_solo_sortie()) {}
+0x003c38a8 0x419efe84 guard extern int ppu_solo_sortie(void); if (ppu_solo_sortie()) {}
+0x002be2c4 0x38000001 guard extern int ppu_solo_sortie(void); if (ppu_solo_sortie()) ctx->r[0] = 0;
+0x002e490c 0x48689935 guard extern int ppu_solo_sortie(void); if (ppu_solo_sortie()) {}
+0x002e66f4 0x48687b4d guard extern int ppu_solo_sortie(void); if (ppu_solo_sortie()) {}
+0x002e8a80 0x486857c1 guard extern int ppu_solo_sortie(void); if (ppu_solo_sortie()) {}
+0x0001c924 0xf821fee1 guard extern int ppu_solo_sortie(void); if (ppu_solo_sortie()) { ctx->r[3] = 0; return; }
+0x003d0cb4 0x2b9a0001 guard extern int ppu_solo_sortie(void); if (ppu_solo_sortie()) ppu_setcrf_u(ctx,7,(uint32_t)ctx->r[26],0);
+0x003d0cbc 0x409dfde4 guard extern int ppu_solo_sortie(void); if (ppu_solo_sortie()) {}
+0x003d05d4 0x2b970001 guard extern int ppu_solo_sortie(void); if (ppu_solo_sortie()) ppu_setcrf_u(ctx,7,(uint32_t)ctx->r[23],0);
+0x003d05dc 0x419dfe9c guard extern int ppu_solo_sortie(void); if (ppu_solo_sortie()) goto loc_3d0478;
+0x00683408 0xed29682a guard extern int ppu_gcm_extended_frame_rate(void); extern float ppu_hit_step_scale(float); if (ppu_gcm_extended_frame_rate()) ctx->f[9] = (double)(float)(ctx->f[9] + ctx->f[13] * ppu_hit_step_scale(PPU_LFS(base, (uint32_t)ctx->r[17])));
+0x0068340c 0xed8c582a guard extern int ppu_gcm_extended_frame_rate(void); extern float ppu_hit_step_scale(float); if (ppu_gcm_extended_frame_rate()) ctx->f[12] = (double)(float)(ctx->f[12] + ctx->f[11] * ppu_hit_step_scale(PPU_LFS(base, (uint32_t)ctx->r[17])));
+0x006834b8 0xedad0028 guard extern int ppu_gcm_extended_frame_rate(void); extern float ppu_hit_damp(float, float, float); if (ppu_gcm_extended_frame_rate()) ctx->f[13] = (double)ppu_hit_damp((float)ctx->f[13], PPU_LFS(base, (uint32_t)(ctx->r[6] + 8)), PPU_LFS(base, (uint32_t)ctx->r[17]));
+0x00683530 0xed6b0028 guard extern int ppu_gcm_extended_frame_rate(void); extern float ppu_hit_damp(float, float, float); if (ppu_gcm_extended_frame_rate()) ctx->f[11] = (double)ppu_hit_damp((float)ctx->f[11], PPU_LFS(base, (uint32_t)(ctx->r[6] + 12)), PPU_LFS(base, (uint32_t)ctx->r[17]));

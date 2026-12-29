@@ -106,11 +106,11 @@ static inline __m128i ppu_shr_(__m128i raw, uint32_t n){
 static inline void PPU_LVX(PPUVec* d, uint8_t* b, uint32_t ea){ d->i=ppu_swap_(_mm_loadu_si128((const __m128i*)(b+(ea&~15u)))); }
 static inline void PPU_STVX(const PPUVec* s, uint8_t* b, uint32_t ea){ _mm_storeu_si128((__m128i*)(b+(ea&~15u)),ppu_swap_(s->i)); }
 static inline void PPU_LVLX(PPUVec* d, uint8_t* b, uint32_t ea){ d->i=ppu_shl_(_mm_loadu_si128((const __m128i*)(b+(ea&~15u))),ea&15); }
-static inline void PPU_LVRX(PPUVec* d, uint8_t* b, uint32_t ea){ d->i=ppu_shr_(_mm_loadu_si128((const __m128i*)(b+(ea&~15u))),16-(ea&15)); }
+static inline void PPU_LVRX(PPUVec* d, uint8_t* b, uint32_t ea){ if(!(ea&15)){ d->i=_mm_setzero_si128(); return; } d->i=ppu_shr_(_mm_loadu_si128((const __m128i*)(b+(ea&~15u))),16-(ea&15)); }
 static inline void PPU_LVX_V(PPUVec* d, uint8_t* b, uint32_t ea){ d->i=ppu_swap_(*(PPUWait128*)(b+(ea&~15u))); }
 static inline void PPU_STVX_V(const PPUVec* s, uint8_t* b, uint32_t ea){ *(PPUWait128*)(b+(ea&~15u))=ppu_swap_(s->i); }
 static inline void PPU_LVLX_V(PPUVec* d, uint8_t* b, uint32_t ea){ d->i=ppu_shl_(*(PPUWait128*)(b+(ea&~15u)),ea&15); }
-static inline void PPU_LVRX_V(PPUVec* d, uint8_t* b, uint32_t ea){ d->i=ppu_shr_(*(PPUWait128*)(b+(ea&~15u)),16-(ea&15)); }
+static inline void PPU_LVRX_V(PPUVec* d, uint8_t* b, uint32_t ea){ if(!(ea&15)){ d->i=_mm_setzero_si128(); return; } d->i=ppu_shr_(*(PPUWait128*)(b+(ea&~15u)),16-(ea&15)); }
 
 static inline double ppu_bits_(uint64_t u){ double d; memcpy(&d,&u,8); return d; }
 static inline double ppu_fctiw(double b, int toward_zero){

@@ -24,8 +24,9 @@ string(SHA1 SHADER_STAMP "${SHADER_STAMP}")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${SHADER_SOURCES})
 set_property(SOURCE ../rsx/vk_draw.c APPEND PROPERTY COMPILE_DEFINITIONS "SHADER_STAMP=\"${SHADER_STAMP}\"")
 file(GLOB PPU_CODE RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}" CONFIGURE_DEPENDS ppc_func_*.c)
+# Inline register and memory helpers without inlining guest functions into each other.
 set_source_files_properties(${PPU_CODE}
-  PROPERTIES COMPILE_OPTIONS "-O2;-fwrapv;-fno-inline-functions")
+  PROPERTIES COMPILE_OPTIONS "-O2;-fwrapv;-finline-hint-functions")
 set(SPU_CODE
   spu_body_spu_job_beff00.c
   spu_body_spu_job_bfa000.c

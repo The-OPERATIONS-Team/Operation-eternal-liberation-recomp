@@ -1,5 +1,6 @@
 typedef struct {
-    uint32_t fixed[17];
+    // 0..16 match the upstream layout. 17..20 describe the HUD stencil pass.
+    uint32_t fixed[21];
     uint32_t nva;
     VkVertexInputBindingDescription vb[16];
     VkVertexInputAttributeDescription va[16];
@@ -17,7 +18,7 @@ typedef struct { uint32_t kind, bytes; uint64_t sum; } AheadRec;
 typedef struct { uint64_t hash; const uint32_t* words; uint32_t n; } AheadCode;
 
 enum { AHEAD_CODE = 1, AHEAD_PIPE = 2, AHEAD_MAX = 8192, AHEAD_SLOTS = 32768, AHEAD_LIMIT = 256 << 20 };
-#define AHEAD_MAGIC 0x3130444145484153ull
+#define AHEAD_MAGIC 0x3230444145484153ull
 #define AHEAD_SEED  0x9e3779b97f4a7c15ull
 #ifndef SHADER_STAMP
 #define SHADER_STAMP __DATE__ __TIME__
@@ -57,6 +58,12 @@ static VkResult pipe_make(const PipeDesc* d, VkShaderModule vm, VkShaderModule f
         .rasterizationSamples=VK_SAMPLE_COUNT_1_BIT};
     VkPipelineDepthStencilStateCreateInfo ds={.sType=VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO,
         .depthTestEnable=f[5],.depthWriteEnable=f[6],.depthCompareOp=(VkCompareOp)f[7]};
+    if(f[17]){
+        ds.stencilTestEnable=VK_TRUE;
+        ds.front=ds.back=(VkStencilOpState){
+            .compareOp=(VkCompareOp)f[18],.passOp=(VkStencilOp)f[19],
+            .compareMask=255,.writeMask=255,.reference=f[20]};
+    }
     VkPipelineColorBlendAttachmentState ba={.blendEnable=f[8],
         .srcColorBlendFactor=(VkBlendFactor)f[9],.dstColorBlendFactor=(VkBlendFactor)f[10],.colorBlendOp=(VkBlendOp)f[11],
         .srcAlphaBlendFactor=(VkBlendFactor)f[12],.dstAlphaBlendFactor=(VkBlendFactor)f[13],.alphaBlendOp=(VkBlendOp)f[14],
@@ -71,7 +78,7 @@ static VkResult pipe_make(const PipeDesc* d, VkShaderModule vm, VkShaderModule f
         .pInputAssemblyState=&ia,.pViewportState=&vpst,
         .pRasterizationState=&rs,.pMultisampleState=&ms,
         .pDepthStencilState=&ds,.pColorBlendState=&cb,.pDynamicState=&dst,
-        .layout=g_playout,.renderPass=g_pass[f[16]&1][f[16]>>1&1],.subpass=0};
+        .layout=g_playout,.renderPass=(f[17]?g_mask_pass:g_pass)[f[16]&1][f[16]>>1&1],.subpass=0};
     return vkCreateGraphicsPipelines(g_dev,pipe_cache(),1,&pci,NULL,out);
 }
 
@@ -112,13 +119,19 @@ static uint32_t ahead_options(void){
         "PS3_FP_NOFP16","PS3_FP_NOSAT","PS3_FP_NOSCALE","PS3_FP_SHADOWBIAS","PS3_RSX_FPMIX","PS3_RSX_KILLVIS",
         "PS3_RSX_NOSHADOW","PS3_RSX_PIXTRACE","PS3_RSX_SHADOWVIS","PS3_RSX_VISATTR","PS3_RSX_VISFP","PS3_RSX_VISG",
         "PS3_RSX_VISREG","PS3_RSX_FLATFS","PS3_RSX_PASSVS","PS3_RSX_UVFS","PS3_RSX_TEXFS","PS3_RSX_FSFILE",
-        "PS3_RSX_NODEPTH","PS3_RSX_NOBLEND","PS3_RSX_NOCULL","PS3_RSX_TXLHALF","PS3_RSX_PSIZEMAX"};
+        "PS3_RSX_NODEPTH","PS3_RSX_NOBLEND","PS3_RSX_NOCULL"};
     uint64_t h=AHEAD_SEED;
     for(unsigned i=0;i<sizeof names/sizeof names[0];i++){
         const char* e=config_advanced(names[i]);
         h=fnv1a(&i,sizeof i,h);
         if(e) h=fnv1a(e,strlen(e)+1,h);
     }
+    // These settings moved out of Advanced. Hash the effective values,
+    // including the device limit, before accepting previous shader code.
+    const char* half=config_tuning("RenderingFixes","RSX_TXLHALF");
+    uint32_t enabled=!half || atoi(half)!=0;
+    h=fnv1a(&enabled,sizeof enabled,h);
+    h=fnv1a(&g_point_size_limit,sizeof g_point_size_limit,h);
     return (uint32_t)(h^(h>>32));
 }
 static AheadHead ahead_head(void){
