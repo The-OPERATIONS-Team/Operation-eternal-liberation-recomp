@@ -70,6 +70,8 @@ static const Row game_rows[] = {
      "Applies when the next mission timer starts.\nUse the same setting as other players."},
     {"Disable Camera Shake", SETTING_NO_CAMERA_SHAKE, LIST(off_on),
      "Disable flight camera shake in desktop mode.\nApplies immediately without restarting."},
+    {"Ignore Penalty Filter", SETTING_IGNORE_PENALTY_FILTER, LIST(off_on),
+     "Search across all penalty ranks on the next search.\nDoes not change your rank or hosted room."},
 };
 static const Page pages[] = {
     {"Graphics", LIST(graphics_rows)}, {"VR", LIST(vr_rows)}, {"Game", LIST(game_rows)}

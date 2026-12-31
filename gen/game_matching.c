@@ -778,15 +778,21 @@ static int encode_search_request(const RpcnProtoApi* api, PacketBuffer* w, Guest
     req.flag_filter = word(g, p + 24);
     req.flags = word(g, p + 28);
     uint32_t ints = word(g, p + 32), bins = word(g, p + 40), ids = word(g, p + 48);
-    req.int_count = word(g, p + 36);
+    uint32_t int_count = word(g, p + 36);
     req.bin_count = word(g, p + 44);
     req.id_count = word(g, p + 52);
-    if (!span(g, ints, req.int_count, 12) || !span(g, bins, req.bin_count, 16) ||
+    if (!span(g, ints, int_count, 12) || !span(g, bins, req.bin_count, 16) ||
         !span(g, ids, req.id_count, 2)) return 0;
-    for (uint32_t i = 0; i < req.int_count; ++i, ints += 12) {
-        req.ints[i].op = g.base[ints];
-        req.ints[i].id = half(g, ints + 4);
-        req.ints[i].value = word(g, ints + 8);
+    // ACI builds penalty bounds in slot 0 (0x218B6C / 0x2190E0).
+    // Only remove comparisons. Keep the requested attributes in req.ids.
+    const int ignore_penalty = settings_get(SETTING_IGNORE_PENALTY_FILTER);
+    for (uint32_t i = 0; i < int_count; ++i, ints += 12) {
+        uint16_t id = half(g, ints + 4);
+        if (ignore_penalty && id == 0x4c) continue;
+        uint32_t out = req.int_count++;
+        req.ints[out].op = g.base[ints];
+        req.ints[out].id = id;
+        req.ints[out].value = word(g, ints + 8);
     }
     for (uint32_t i = 0; i < req.bin_count; ++i, bins += 16) {
         uint32_t addr = word(g, bins + 8), size = word(g, bins + 12);

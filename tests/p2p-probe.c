@@ -6,6 +6,7 @@
 #include "rpcn.h"
 #include "game_p2p.h"
 #include "config.h"
+#include "settings.h"
 
 static uint8_t guest[262144];
 static unsigned ctx_id, disconnects;
@@ -359,9 +360,11 @@ int main(int argc, char** argv)
         PPU_STW(guest,0x200,world);
         PPU_STW(guest,0x210,4);
         PPU_STW(guest,0x220,0x400);
-        PPU_STW(guest,0x224,1);
+        PPU_STW(guest,0x224,2);
         PPU_STH(guest,0x400,0x4c);
         PPU_STW(guest,0x404,42);
+        PPU_STH(guest,0x408,0x4d);
+        PPU_STW(guest,0x40c,7);
         if (argc == 2 || private_room) PPU_STW(guest,0x268,0x480);
         if (private_room) {
             memcpy(guest+0x4b0,"testRoom",8);
@@ -398,12 +401,30 @@ int main(int argc, char** argv)
         PPU_STW(guest,0x214,20);
         PPU_STW(guest,0x220,0x440);
         PPU_STW(guest,0x224,1);
-        PPU_STW(guest,0x230,0x450);
+        PPU_STW(guest,0x230,0x460);
         PPU_STW(guest,0x234,1);
-        PPU_STH(guest,0x450,0x4c);
-        guest[0x440]=1;
+        PPU_STH(guest,0x460,0x4c);
+        // The host's rank 42 fails both bounds tested with filtering enabled.
+        assert(settings_get(SETTING_IGNORE_PENALTY_FILTER)==1);
+        guest[0x440]=6;
         PPU_STH(guest,0x444,0x4c);
-        PPU_STW(guest,0x448,42);
+        PPU_STW(guest,0x448,60);
+        settings_set(SETTING_IGNORE_PENALTY_FILTER,0);
+        request("SearchRoom"); event(0x106);
+        assert(PPU_LW(guest,0x1008)==0);
+        guest[0x440]=4;
+        PPU_STW(guest,0x448,19);
+        request("SearchRoom"); event(0x106);
+        assert(PPU_LW(guest,0x1008)==0);
+        settings_set(SETTING_IGNORE_PENALTY_FILTER,1);
+        // An unrelated condition after the omitted bound must still apply.
+        PPU_STW(guest,0x224,2);
+        guest[0x44c]=1;
+        PPU_STH(guest,0x450,0x4d);
+        PPU_STW(guest,0x454,8);
+        request("SearchRoom"); event(0x106);
+        assert(PPU_LW(guest,0x1008)==0);
+        PPU_STW(guest,0x454,7);
         request("SearchRoom"); event(0x106);
         assert(PPU_LW(guest,0x1008)==1);
         unsigned external=PPU_LW(guest,0x100c);
