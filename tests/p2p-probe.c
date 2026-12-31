@@ -287,7 +287,8 @@ int main(int argc, char** argv)
     setvbuf(stdout,NULL,_IONBF,0);
     rpcn_start();
     if (!strcmp(argv[1],"offline")) {
-        assert(rpcn_status()==RPCN_DISABLED);
+        assert(!rpcn_enabled() && rpcn_status()==RPCN_DISABLED);
+        assert(!rpcn_game_server_url());
         return 0;
     }
     for (int i=0; i<500 && rpcn_status()==RPCN_CONNECTING; i++) Sleep(20);

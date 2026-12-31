@@ -5151,7 +5151,7 @@ static int misc_hle(const char* name, PPUContext* ctx){
     if (IS("sceNpTusCreateTitleCtx")){ R(3)=1; return 1; }
     if (IS("sceNpTusCreateTransactionCtx")){ R(3)=2; return 1; }
     if (IS("sceNpTssGetData")){
-        if (config_get("GameServer", "Url") || (int32_t)R(4) == TSS_OVERLAY_SLOT) {
+        if (rpcn_game_server_url() || (int32_t)R(4) == TSS_OVERLAY_SLOT) {
             R(3)=tss_read(ctx); return 1;
         }
         uint32_t st=(uint32_t)R(5), stsz=(uint32_t)R(6);

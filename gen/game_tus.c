@@ -1,7 +1,6 @@
 #include "game_tus.h"
 #include "rpcn.h"
 #include "rpcn_proto.h"
-#include "config.h"
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -521,7 +520,7 @@ static uint32_t tus_operation(const char* name, PPUContext* ctx, uint8_t* base, 
 
 int game_tus_hle(const char* name, PPUContext* ctx, uint8_t* base, uint64_t size)
 {
-    if (!rpcn_enabled() || !config_get("GameServer", "Url")) return 0;
+    if (!rpcn_enabled() || !rpcn_game_server_url()) return 0;
     AcquireSRWLockExclusive(&tus_lock);
     ctx->r[3] = (uint64_t)(int64_t)(int32_t)tus_operation(name, ctx, base, size);
     ReleaseSRWLockExclusive(&tus_lock);

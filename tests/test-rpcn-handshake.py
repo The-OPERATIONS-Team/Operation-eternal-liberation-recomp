@@ -13,13 +13,27 @@ dll = Path(os.environ.get('RPCN_TEST_DLL', probe.with_name('rpcn-protobuf.dll'))
 with tempfile.TemporaryDirectory() as temp:
     exe = Path(temp)/probe.name
     exe.write_bytes(probe.read_bytes())
-    for mode, config in [('offline', '[RPCN]\n'), ('reject', '[RPCN]\nHost=127.0.0.1\n')]:
+    for case, config, error in [
+        ('disabled', '[RPCN]\n', None),
+        ('missing', '[RPCN]\nHost=127.0.0.1\n', b'unavailable'),
+        ('incompatible', '[RPCN]\nHost=127.0.0.1\n', b'rejected'),
+    ]:
+        if error:
+            config += '[GameServer]\nUrl=http://127.0.0.1\n'
+        if case == 'incompatible':
+            mock = probe.with_name('WRONG_ABI.dll')
+            if not mock.exists():
+                mock = Path(os.environ['SystemRoot'])/'System32/version.dll'
+            (exe.parent/'rpcn-protobuf.dll').write_bytes(mock.read_bytes())
         (exe.parent/'config.ini').write_text(config)
-        result = subprocess.run([exe, mode], cwd=temp, capture_output=True, timeout=5,
+        result = subprocess.run([exe, 'offline'], cwd=temp, capture_output=True, timeout=5,
                                 creationflags=subprocess.CREATE_NO_WINDOW)
         assert result.returncode == 0, result.stderr
-        assert (b'rpcn-protobuf.dll unavailable' in result.stderr) == (mode == 'reject')
-        print('PASS without DLL', mode)
+        if error:
+            assert error in result.stderr and result.stderr.count(b'using offline mode') == 1
+        else:
+            assert b'rpcn-protobuf.dll' not in result.stderr
+        print('PASS offline', case)
 ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
 ctx.load_cert_chain(rpcn/'cert.pem', rpcn/'key.pem')
 bad = 'Invalid or incomplete server announcement'

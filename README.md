@@ -173,6 +173,9 @@ Online play requires the matching Windows x64 `rpcn-protobuf.dll` (ABI 7) beside
 `game.exe`. See [DLL build and installation](rpcn-protobuf/README.md). You can
 also pass `-DRPCN_PROTO_DLL=<absolute DLL path>` when configuring the generated
 game with CMake to copy the DLL after linking. Offline builds need no DLL.
+If RPCN is configured and the DLL is missing or incompatible, the game
+automatically uses offline mode for this session, including local HTTP and
+save handling. Restore the matching DLL and restart to reconnect.
 
 Fill in the `[RPCN]` section to use RPCN protocol 34. Servers advertising a different protocol are rejected before credentials are sent. Leave `Host` blank for offline mode.
 

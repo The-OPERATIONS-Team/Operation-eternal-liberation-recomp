@@ -86,7 +86,7 @@ python tests/test-p2p.py Build/Temp/rpcn34-lab Build/Temp/probe34.exe default-me
 
 仅启用 RPCN 时，从 game.exe 所在目录构造绝对路径，通过 LoadLibraryExW 和 GetProcAddress 加载，校验入口、版本、表大小及必需函数。在线程启动前选定实现，模块保持加载至所有事务结束。迁移期间对尚未接入的模块或加载失败使用现有手写实现，并记录原因。解析失败沿原错误路径返回，不切换实现重发请求。
 
-阶段 07 移除旧实现后，DLL 缺失或不兼容时明确提示联机不可用，保留离线启动。测试覆盖缺失、错误架构、缺少导出、ABI 不匹配和正常加载。
+阶段 07 移除旧实现后，DLL 缺失或不兼容时自动进入离线模式，仅记录一次日志。测试覆盖缺失、错误架构、缺少导出、ABI 不匹配和正常加载。
 
 #### 02E　实施与验证记录
 
@@ -244,19 +244,19 @@ Windows x64、Clang 22、MSVC、隔离 RPCN 34。ABI 7 接口表为 112 字节�
 
 9 项 CTest 通过。Rust prost 样本覆盖零时间戳条件、带符号变量和二进制内容。差分测试检查截断、非法 ID、容量上限和回调后的数据生命周期。使用 DLL 和无 DLL 各运行一次 [隔离测试](../tests/tus-probe.c)，服务重启并用新进程重新登录后逐字节核对存档、元数据和变量。ABI 7 双客户端默认模式通过入房、通信和离房测试。未访问真实账号或生产存档，远端只读验证和游戏界面验证待做。
 
-部署时同步替换 Build/Release 中的 game.exe 和 rpcn-protobuf.dll。此次旧文件保存在本机 Build/Temp/rollback06，回退时退出游戏并成对还原，保留 config.ini。
+部署时同步替换 Build/Release 中的 game.exe 和 rpcn-protobuf.dll。保留 config.ini。
 
 ### 07　移除运行时旧实现并完成本机验证
 
 移除游戏内的手写信令、Matching2 和 TUS Protobuf 编解码路径。生成脚本不再复制旧头文件。测试目录保留从 f7a251a 提取的信令、房间参考代码，仅参与差分测试。TUS 直接核对 prost 样本及预期来宾内存。游戏仍以 C 构建，网络帧、固定字段、事务和回调由 C 管理。
 
-配置 RPCN Host 时启动检查 DLL，加载失败会弹窗提示，RPCN 返回失败且不启动连接线程。清空 Host 可离线使用。生成游戏的 CMake 支持 `-DRPCN_PROTO_DLL=<DLL 绝对路径>`，链接后复制至游戏输出目录。发布时一并保留许可证。构建和探针命令见 [DLL 说明](../rpcn-protobuf/README.md)。
+配置 RPCN Host 后，DLL 缺失或不兼容会自动进入离线模式，保留 RPCN_DISABLED，不弹窗、不启动连接线程、不访问 HTTP 游戏服务端或云存档。仅记录一次日志，配置文件保持不变。恢复匹配的 DLL 后重启即可联机。单独配置 HTTP 时保留原有行为，连接和认证错误仍按原流程处理。生成游戏的 CMake 支持 `-DRPCN_PROTO_DLL=<DLL 绝对路径>`，链接后复制至游戏输出目录。发布时一并保留许可证。构建和探针命令见 [DLL 说明](../rpcn-protobuf/README.md)。
 
 #### 本机测试
 
 Windows x64、Clang 22、MSVC、隔离 RPCN 34，使用合成账号。重新编译了 ppu-recompile，将同一启动改动同步到现有生成目录后增量构建游戏，未重新生成全部 PPU 源码。
 
-- 9 项 CTest 全部通过。无 DLL 的离线状态、联机拒绝和 6 种异常握手通过。未手动验证弹窗。
+- 9 项 CTest 全部通过。探针验证了未配置 Host、缺 DLL、ABI 不兼容三种离线场景和 6 种异常握手。配套 DLL 下双客户端和 TUS 重启读档复测通过。
 - 双进程默认模式两轮、default-mesh 和密码房各一轮，覆盖建房、搜索、入房、双向 UDP 与流式通信、离房。默认模式另测服务重启和重连。TUS 写入后重启服务并重新登录核对通过。
 - C 侧 compare.exe 启用 AddressSanitizer 后通过旧样本回放、并发解码、事务续读和测试 DLL 加载卸载。未对 C++ DLL 和整个游戏启用 ASan。
 
@@ -276,7 +276,3 @@ Windows x64、Clang 22、MSVC、隔离 RPCN 34，使用合成账号。重新编�
 #### 发布前待验收
 
 保留本机测试范围，尚未访问真实账号。正式发布前仍需验证目标 RPCN 34 的登录、跨网络搜索与加入、真实存档只读查询。不要用合成写入探针测试生产服务器。
-
-## 回退策略
-
-退出游戏，将本机 Build/Temp/rollback07 中的 game.exe 与 rpcn-protobuf.dll 成对还原至 Build/Release。对应阶段 06 提交为 f7a251a。保留 config.ini、信任记录和服务器数据。

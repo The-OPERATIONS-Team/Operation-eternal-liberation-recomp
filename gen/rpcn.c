@@ -906,18 +906,20 @@ static DWORD WINAPI session_main(void* unused)
 
 int rpcn_enabled(void)
 {
-    return config_get("RPCN", "Host") != NULL;
+    return config_get("RPCN", "Host") && rpcn_proto_load();
+}
+
+const char* rpcn_game_server_url(void)
+{
+    // Preserve standalone HTTP configurations. When RPCN was requested but
+    // its codec cannot load, keep offline tickets away from the HTTP server.
+    if (config_get("RPCN", "Host") && !rpcn_proto_load()) return NULL;
+    return config_get("GameServer", "Url");
 }
 
 void rpcn_start(void)
 {
     if (!rpcn_enabled()) return;
-    if (!rpcn_proto_load()) {
-        AcquireSRWLockExclusive(&session_lock);
-        status = RPCN_FAILED;
-        ReleaseSRWLockExclusive(&session_lock);
-        return;
-    }
     AcquireSRWLockExclusive(&session_lock);
     if (status == RPCN_DISABLED || status == RPCN_FAILED) {
         ticket.ready = 0;

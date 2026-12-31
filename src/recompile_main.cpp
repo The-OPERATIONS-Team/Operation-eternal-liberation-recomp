@@ -468,7 +468,7 @@ PPCFunc ppu_lookup(uint32_t a){
         uint32_t entry_opd  = entry_opd_override ? entry_opd_override : (uint32_t)elf.e_entry;
         uint32_t entry_code = elf.r32(entry_opd);
         uint32_t toc        = elf.r32(entry_opd+4) ? elf.r32(entry_opd+4) : m.module_toc;
-        std::string c = "#include \"ppc_decls.h\"\n#include \"config.h\"\n#include \"rpcn_proto.h\"\n#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n"
+        std::string c = "#include \"ppc_decls.h\"\n#include \"config.h\"\n#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n"
                         "#ifdef _WIN32\n#include <windows.h>\n#endif\n\n";
         uint64_t elf_fnv = 0xcbf29ce484222325ull;
         {
@@ -538,11 +538,6 @@ int main(void){
     return 1;
   }
 #ifdef _WIN32
-  if(config_get("RPCN", "Host") && !rpcn_proto_load()){
-    MessageBoxW(NULL, L"RPCN online play is unavailable. Install the matching rpcn-protobuf.dll "
-                      L"next to game.exe and restart, or leave Host blank in [RPCN] for offline play.",
-                L"Ace Combat Infinity - RPCN", MB_OK | MB_ICONWARNING);
-  }
   uint8_t* base = NULL;
   if(!config_get("Advanced", "NOWRITEWATCH")){
     base = (uint8_t*)VirtualAlloc(NULL, 0x100000000ull,

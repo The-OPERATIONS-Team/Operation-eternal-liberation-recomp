@@ -15,6 +15,7 @@ typedef struct {
 } RpcnProfile;
 
 int rpcn_enabled(void);
+const char* rpcn_game_server_url(void);
 void rpcn_start(void);
 enum RpcnStatus rpcn_status(void);
 int rpcn_profile(RpcnProfile* profile);

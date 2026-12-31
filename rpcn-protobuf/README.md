@@ -8,9 +8,12 @@ fixed-format fields, the leave result, status-only replies and transaction stora
 Deploy game.exe and rpcn-protobuf.dll together. No configuration changes
 are needed.
 
-If the DLL is absent or incompatible, startup warns users with a configured
-RPCN host and RPCN login stops before making a connection. Leave Host blank
-in [RPCN] for offline play. The game has no fallback Protobuf codec.
+With an RPCN host configured, a missing or incompatible DLL automatically
+selects offline mode for the session. The loader logs the reason once.
+No RPCN worker starts and the configured HTTP server and cloud saves stay
+inactive. The game keeps config.ini unchanged. Restore the DLL and restart
+to use RPCN. Network and authentication errors still follow normal handling.
+The game has no fallback Protobuf codec.
 The old Matching2 and signaling references are compiled only into compare.exe.
 
 Matching request buffers belong to the caller. Each result sink runs
