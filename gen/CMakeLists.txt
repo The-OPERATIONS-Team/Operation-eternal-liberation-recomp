@@ -79,6 +79,7 @@ add_executable(game
   config.c
   settings.c
   rpcn.c
+  rpcn_proto.c
   rpcn_password.c
   game_http.c
   game_tus.c

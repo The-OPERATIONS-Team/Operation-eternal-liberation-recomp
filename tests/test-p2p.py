@@ -1,11 +1,12 @@
 """Two-process integration test. Use a disposable local RPCN instance with account creation enabled."""
-import sys, tempfile
+import os, sys, tempfile
 import hashlib, secrets, socket, ssl, struct, subprocess, time
 from pathlib import Path
 if len(sys.argv) not in (3, 4):
     sys.exit("Usage: test-p2p.py RPCN_DIRECTORY PROBE_EXE [default-mesh]")
 rpcn=Path(sys.argv[1]).resolve()
 exe=Path(sys.argv[2]).resolve()
+dll = os.environ.get('RPCN_TEST_DLL')
 work=tempfile.TemporaryDirectory(dir=exe.parent)
 base=Path(work.name)
 port=43133
@@ -58,6 +59,8 @@ try:
             assert packet(sock)[3][0]==0
         # config.ini is resolved relative to the process image.
         (d/exe.name).write_bytes(exe.read_bytes())
+        if dll:
+            (d/'rpcn-protobuf.dll').write_bytes(Path(dll).read_bytes())
         ip='127.0.0.2' if role=='host' else '127.0.0.3'
         (d/'config.ini').write_text(f'[RPCN]\nBindAddress={ip}\nHost=127.0.0.1\nPort={port}\nNpId={who}\nPassword="{pw}"\n',
                                    encoding='utf-8')
@@ -89,6 +92,8 @@ try:
     for _ in range(100):
         logs = [(base/f'{directory.name}.log').read_text() for _, directory in probes]
         if all('datagram peer ready' in output for output in logs):
+            marker = 'Protobuf DLL ABI 1 loaded' if dll else 'rpcn-protobuf.dll unavailable'
+            assert all(marker in output for output in logs), logs
             break
         assert all(proc.poll() is None for proc, _ in probes), '\n'.join(logs)
         time.sleep(.1)

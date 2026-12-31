@@ -87,6 +87,8 @@ def sync_runtime(out):
         "ppu_rt.c",
         "ppu_runtime.h",
         "rpcn.c",
+        "rpcn_proto.c",
+        "rpcn_proto.h",
         "rpcn.h",
         "rpcn_password.c",
         "rpcn_password.h",

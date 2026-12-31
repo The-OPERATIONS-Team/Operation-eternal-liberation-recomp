@@ -13,6 +13,7 @@
 #include <string.h>
 
 #include "rpcn.h"
+#include "rpcn_proto.h"
 #include "rpcn_password.h"
 #include "game_p2p.h"
 #include "config.h"
@@ -910,6 +911,7 @@ int rpcn_enabled(void)
 
 void rpcn_start(void)
 {
+    if (rpcn_enabled()) (void)rpcn_proto_load();
     AcquireSRWLockExclusive(&session_lock);
     if (status == RPCN_DISABLED || status == RPCN_FAILED) {
         ticket.ready = 0;

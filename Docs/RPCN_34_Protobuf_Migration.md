@@ -2,7 +2,7 @@
 
 ## 目标与当前状态
 
-目标服务器已由维护者升级至 RPCN 34。优先让现有客户端恢复登录与联机，再逐模块改用服务端同源的 Protobuf 定义。阶段 01 已完成，阶段 02–07 待实施。下表记录迁移前基线。
+目标服务器已由维护者升级至 RPCN 34。优先让现有客户端恢复登录与联机，再逐模块改用服务端同源的 Protobuf 定义。阶段 01、02 已实现，阶段 03–07 待实施。下表记录迁移前基线。
 
 | 核对对象 | 静态核对结果 |
 | --- | --- |
@@ -50,7 +50,7 @@
 在 Visual Studio 开发者终端从仓库根目录复测，使用一次性 RPCN 34 实例，配置 127.0.0.1:43133、临时证书及允许注册。测试会重启自行启动的服务进程。
 
 ~~~powershell
-clang -std=c11 -march=x86-64-v3 -Igen gen/config.c gen/settings.c gen/rpcn_password.c gen/rpcn.c gen/game_matching.c gen/game_p2p.c tests/p2p-probe.c -o Build/Temp/probe34.exe -lws2_32 -lsecur32 -lcrypt32 -lbcrypt
+clang -std=c11 -march=x86-64-v3 -Igen gen/config.c gen/settings.c gen/rpcn_password.c gen/rpcn.c gen/rpcn_proto.c gen/game_matching.c gen/game_p2p.c tests/p2p-probe.c -o Build/Temp/probe34.exe -lws2_32 -lsecur32 -lcrypt32 -lbcrypt
 python tests/test-rpcn-handshake.py Build/Temp/rpcn34-lab Build/Temp/probe34.exe
 python tests/test-p2p.py Build/Temp/rpcn34-lab Build/Temp/probe34.exe
 python tests/test-p2p.py Build/Temp/rpcn34-lab Build/Temp/probe34.exe default-mesh
@@ -87,6 +87,23 @@ python tests/test-p2p.py Build/Temp/rpcn34-lab Build/Temp/probe34.exe default-me
 仅启用 RPCN 时，从 game.exe 所在目录构造绝对路径，通过 LoadLibraryExW 和 GetProcAddress 加载，校验入口、版本、表大小及必需函数。在线程启动前选定实现，模块保持加载至所有事务结束。迁移期间对尚未接入的模块或加载失败使用现有手写实现，并记录原因。解析失败沿原错误路径返回，不切换实现重发请求。
 
 阶段 07 移除旧实现后，DLL 缺失或不兼容时明确提示联机不可用，保留离线启动。测试覆盖缺失、错误架构、缺少导出、ABI 不匹配和正常加载。
+
+#### 02E　实施与验证记录
+
+[独立构建与协议来源](../rpcn-protobuf/README.md)记录了依赖版本和安装命令。阶段 02 仅在启用 RPCN 时加载 DLL，保留全部现有 C 编解码路径。首个接口用 SignalingAddr 验证生成代码、字节序和调用方缓冲区，暂时只在测试中调用。
+
+- Windows x64、MSVC、CMake 3.29、Ninja、protoc 35.0。使用已下载并校验哈希的源码干净构建，重复构建无工作。更新协议文件时间后重新生成两份文件、编译两个对象并链接 DLL。
+- 导入表检查确认 DLL 仅依赖 KERNEL32.dll 和 dbghelp.dll，唯一导出为 rpcn_proto_get_api。game.exe 未链接该 DLL 或 Protobuf。游戏构建入口没有新增 C++ 源文件或工具要求。
+- CTest 7 项通过，覆盖正常解码、截断输入、缺少 DLL、x86 DLL、缺失入口、ABI 错误、表过短和缺少必需函数。缺失测试从含有效 DLL 的工作目录启动，确保只从程序所在目录加载。
+- Clang 22 编译游戏和探针。验证了原地及独立输出目录的 sync_runtime，使用已有独立生成目录增量构建游戏。未在卸载 protoc 的机器上重新全量生成游戏。NPUB31347 02.11 在无 DLL、无 RPCN 配置的隔离目录启动并正常渲染到第 90 次翻帧后自动退出。
+- 6 项异常公告测试通过。本地隔离 RPCN 34 实例分别在有、无 DLL 时通过双客户端登录、重连、搜索、建房、加入与双向通信。没有连接部署服务器。复用阶段 01 的探针构建命令，以下命令仅用于测试脚本，游戏不读取这个环境变量。
+
+~~~powershell
+$env:RPCN_TEST_DLL = (Resolve-Path Build/Release/rpcn-protobuf.dll).Path
+python tests/test-p2p.py Build/Temp/rpcn34-lab Build/Temp/probe34.exe
+Remove-Item Env:RPCN_TEST_DLL
+python tests/test-p2p.py Build/Temp/rpcn34-lab Build/Temp/probe34.exe
+~~~
 
 ### 03　编解码一致性与 ABI 对照测试
 
