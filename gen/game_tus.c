@@ -1,6 +1,6 @@
 #include "game_tus.h"
 #include "rpcn.h"
-#include "config.h"
+#include "rpcn_proto.h"
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -22,13 +22,12 @@ enum {
     USER_MISSING = 0x8002a42bu, DATA_MISSING = 0x8002a44au, CONFLICT = 0x8002a473u
 };
 
+_Static_assert(SET_VARIABLES == RPCN_TUS_SET_VARS && GET_VARIABLES == RPCN_TUS_GET_VARS &&
+               ADD_VARIABLE == RPCN_TUS_ADD && SET_DATA == RPCN_TUS_SET_DATA &&
+               GET_DATA == RPCN_TUS_GET_DATA && DATA_MAX == RPCN_TUS_DATA_MAX &&
+               INFO_MAX == RPCN_TUS_INFO_MAX && MAX_SLOTS == RPCN_TUS_SLOTS, "TUS ABI");
+
 typedef struct { const uint8_t* data; size_t size; } Bytes;
-typedef struct { uint8_t* data; size_t size; } Encoder;
-typedef struct {
-    unsigned tag, wire;
-    uint64_t value;
-    Bytes bytes;
-} Field;
 
 typedef struct {
     Bytes owner, author, info;
@@ -48,6 +47,7 @@ typedef struct {
     char npid[RPCN_NPID_SIZE];
     RpcnJob* job;
     Status read_status;
+    uint8_t* read_storage;
     Bytes read_remaining;
     uint32_t read_size;
     uint8_t* upload;
@@ -60,64 +60,7 @@ static Title titles[MAX_CONTEXTS];
 static Transaction transactions[MAX_CONTEXTS];
 static uint32_t next_id = 1;
 
-/* RPCN 32 uses a 12-byte communication ID followed by a sized protobuf. */
-static void encode_integer(Encoder* e, uint64_t value)
-{
-    while (value >= 128) {
-        e->data[e->size++] = (uint8_t)(value | 128);
-        value >>= 7;
-    }
-    e->data[e->size++] = (uint8_t)value;
-}
-
-static void encode_number(Encoder* e, unsigned tag, uint64_t value)
-{
-    encode_integer(e, tag * 8);
-    encode_integer(e, value);
-}
-
-static void encode_bytes(Encoder* e, unsigned tag, const void* data, size_t size)
-{
-    encode_integer(e, tag * 8 + 2);
-    encode_integer(e, size);
-    if (size) memcpy(e->data + e->size, data, size);
-    e->size += size;
-}
-
-static int decode_integer(Bytes* src, uint64_t* value)
-{
-    *value = 0;
-    for (unsigned shift = 0; shift < 64 && src->size; shift += 7) {
-        uint8_t b = *src->data++;
-        src->size--;
-        if (shift == 63 && b > 1) return 0;
-        *value |= (uint64_t)(b & 127) << shift;
-        if (!(b & 128)) return 1;
-    }
-    return 0;
-}
-
-static int decode_field(Bytes* src, Field* field)
-{
-    uint64_t key, length;
-    *field = (Field){0};
-    if (!decode_integer(src, &key) || !(key >> 3) || key >> 32) return 0;
-    field->tag = (unsigned)(key >> 3);
-    field->wire = (unsigned)(key & 7);
-    switch (field->wire) {
-    case 0: return decode_integer(src, &field->value);
-    case 1: length = 8; break;
-    case 2: if (!decode_integer(src, &length)) return 0; break;
-    case 5: length = 4; break;
-    default: return 0;
-    }
-    if (length > src->size) return 0;
-    field->bytes = (Bytes){src->data, (size_t)length};
-    src->data += (size_t)length;
-    src->size -= (size_t)length;
-    return 1;
-}
-
+/* RPCN 34 uses a 12-byte communication ID followed by a sized protobuf. */
 static int valid_npid(Bytes id)
 {
     if (!id.size || id.size >= RPCN_NPID_SIZE) return 0;
@@ -127,36 +70,6 @@ static int valid_npid(Bytes id)
               (c >= '0' && c <= '9') || c == '_' || c == '-')) return 0;
     }
     return 1;
-}
-
-static int decode_status(Bytes msg, Status* status, int variable)
-{
-    while (msg.size) {
-        Field f;
-        if (!decode_field(&msg, &f)) return 0;
-        if (f.tag == 1 && f.wire == 2) status->owner = f.bytes;
-        if (f.tag == 2 && f.wire == 0) status->has_data = f.value;
-        if (f.tag == 3 && f.wire == 0) status->timestamp = f.value;
-        if (f.tag == 4 && f.wire == 2) status->author = f.bytes;
-        if (f.tag == 5 && f.wire == 2 && !variable) status->info = f.bytes;
-        if (f.tag == 5 && f.wire == 0 && variable) status->value = f.value;
-        if (f.tag == 6 && f.wire == 0 && variable) status->old_value = f.value;
-    }
-    return valid_npid(status->owner) &&
-           (!status->has_data || valid_npid(status->author)) && status->info.size <= INFO_MAX;
-}
-
-static int decode_data(Bytes msg, Status* status, Bytes* data)
-{
-    Bytes metadata = {0};
-    while (msg.size) {
-        Field f;
-        if (!decode_field(&msg, &f)) return 0;
-        if (f.tag == 1 && f.wire == 2) metadata = f.bytes;
-        if (f.tag == 2 && f.wire == 2) *data = f.bytes;
-    }
-    return decode_status(metadata, status, 0) &&
-           (status->has_data ? data->size && data->size <= DATA_MAX : !data->size);
 }
 
 static int read_npid(uint8_t* base, uint64_t size, uint32_t addr, char* npid)
@@ -197,6 +110,8 @@ static void release_reply(Transaction* tx)
 {
     rpcn_job_release(tx->job);
     tx->job = NULL;
+    free(tx->read_storage);
+    tx->read_storage = NULL;
     tx->read_remaining = (Bytes){0};
     tx->read_status = (Status){0};
 }
@@ -255,19 +170,16 @@ static uint32_t destroy_title(uint32_t id)
     return 0;
 }
 
-static void encode_target(Encoder* e, const char* npid)
+static RpcnProtoBytes tus_id(const char* id)
 {
-    uint8_t user[RPCN_NPID_SIZE + 2];
-    Encoder message = {user, 0};
-    encode_bytes(&message, 2, npid, strlen(npid));
-    encode_bytes(e, 1, user, message.size);
+    return (RpcnProtoBytes){(const uint8_t*)id, (uint32_t)strlen(id)};
 }
 
-static void encode_options(Encoder* e, unsigned tag, uint8_t* base,
-                           uint32_t date, const char* author)
+static int encode_payload(unsigned cmd, const RpcnProtoTusRequest* r, uint8_t* packet, uint32_t capacity)
 {
-    if (date) encode_number(e, tag, PPU_LD(base, date));
-    if (*author) encode_bytes(e, tag + 1, author, strlen(author));
+    uint8_t* payload = packet + COMM_ID_SIZE + 4;
+    const RpcnProtoApi* api = rpcn_proto_load();
+    return api ? api->encode_tus(cmd, r, payload, capacity - COMM_ID_SIZE - 4) : -1;
 }
 
 static int read_options(uint8_t* base, uint64_t size, uint32_t ptr, uint32_t* date, char* author)
@@ -327,35 +239,68 @@ static uint32_t copy_read_data(Transaction* tx, uint8_t* base)
     return copied;
 }
 
-static uint32_t decode_variables(Transaction* tx, Bytes msg, uint8_t* base)
+typedef struct {
+    Transaction* tx;
+    uint8_t* base;
+    uint32_t result;
+} TusOutput;
+
+static int32_t __cdecl receive_tus(void* opaque, const RpcnProtoTusResult* rows, uint32_t count)
 {
+    TusOutput* out = opaque;
+    Transaction* tx = out->tx;
+    const int data = tx->command == GET_DATA;
+    if (!rows || count != (data ? 1 : tx->count) || !count || count > MAX_SLOTS) return 0;
     Status vars[MAX_SLOTS] = {0};
-    if (tx->command == ADD_VARIABLE) {
-        if (!decode_status(msg, vars, 1)) return BAD_REPLY;
-        /* RPCN can return the updated counter in both fields. Recover the
-           previous value from the atomic addition without another request. */
-        if (vars->has_data && vars->old_value == vars->value)
+    for (uint32_t i = 0; i < count; ++i) {
+        const RpcnProtoTusResult* row = &rows[i];
+        Status* s = &vars[i];
+        s->owner = (Bytes){row->owner.data, row->owner.size};
+        s->author = (Bytes){row->author.data, row->author.size};
+        s->info = (Bytes){row->info.data, row->info.size};
+        s->has_data = row->present;
+        s->timestamp = row->timestamp;
+        s->value = (uint64_t)row->value;
+        s->old_value = (uint64_t)row->old_value;
+        if (!valid_npid(s->owner) || (s->has_data && !valid_npid(s->author)) ||
+            s->info.size > INFO_MAX) return 0;
+    }
+    if (data) {
+        if (rows->data.size > DATA_MAX || !!rows->data.size != !!vars->has_data) return 0;
+        // Neither the parsed message nor the RPCN job is needed after this
+        // callback. Keep a single transaction-owned copy for subsequent reads.
+        size_t author_size = vars->has_data ? vars->author.size : 0;
+        uint8_t* p = malloc(vars->owner.size + author_size + vars->info.size + rows->data.size);
+        if (!p) { out->result = OUT_OF_MEMORY; return 0; }
+        tx->read_storage = p;
+        memcpy(p, vars->owner.data, vars->owner.size);
+        vars->owner.data = p;
+        p += vars->owner.size;
+        if (author_size) memcpy(p, vars->author.data, author_size);
+        vars->author = (Bytes){p, author_size};
+        p += author_size;
+        if (vars->info.size) memcpy(p, vars->info.data, vars->info.size);
+        vars->info.data = p;
+        p += vars->info.size;
+        if (rows->data.size) memcpy(p, rows->data.data, rows->data.size);
+        tx->read_status = *vars;
+        tx->read_size = rows->data.size;
+        tx->read_remaining = (Bytes){p, tx->read_size};
+        out->result = copy_read_data(tx, out->base);
+    } else {
+        if (tx->command == ADD_VARIABLE && vars->has_data && vars->old_value == vars->value)
             vars->old_value = vars->value - tx->variable_delta;
-        write_status(base, tx->out, VARIABLE_SIZE, vars);
-        return 0;
+        for (uint32_t i = 0; i < count; ++i)
+            write_status(out->base, tx->out + i * VARIABLE_SIZE, VARIABLE_SIZE, &vars[i]);
+        out->result = tx->command == ADD_VARIABLE ? 0 : count;
     }
-    size_t count = 0;
-    while (msg.size) {
-        Field f;
-        if (!decode_field(&msg, &f)) return BAD_REPLY;
-        if (f.tag != 1 || f.wire != 2) continue;
-        if (count >= tx->count || !decode_status(f.bytes, &vars[count], 1)) return BAD_REPLY;
-        count++;
-    }
-    if (count != tx->count) return BAD_REPLY;
-    for (uint32_t i = 0; i < count; i++)
-        write_status(base, tx->out + i * VARIABLE_SIZE, VARIABLE_SIZE, &vars[i]);
-    return (uint32_t)count;
+    return 1;
 }
 
 static uint32_t handle_reply(Transaction* tx, const uint8_t* reply, size_t size, uint8_t* base)
 {
     if (!reply) return NETWORK_ERROR;
+    if (!size) return BAD_REPLY;
     switch (reply[0]) {
     case 0: break;
     case 3: return INVALID;
@@ -371,11 +316,13 @@ static uint32_t handle_reply(Transaction* tx, const uint8_t* reply, size_t size,
     uint32_t length = (uint32_t)reply[1] | (uint32_t)reply[2] << 8 |
                       (uint32_t)reply[3] << 16 | (uint32_t)reply[4] << 24;
     if (length != size - 5) return BAD_REPLY;
-    Bytes msg = {reply + 5, length};
-    if (tx->command != GET_DATA) return decode_variables(tx, msg, base);
-    if (!decode_data(msg, &tx->read_status, &tx->read_remaining)) return BAD_REPLY;
-    tx->read_size = (uint32_t)tx->read_remaining.size;
-    return copy_read_data(tx, base);
+    const RpcnProtoApi* api = rpcn_proto_load();
+    if (!api) return NETWORK_ERROR;
+    TusOutput out = {tx, base, BAD_REPLY};
+    uint32_t count = tx->command == GET_DATA ? 1 : tx->count;
+    if (!api->decode_tus(tx->command, reply + 5, length, count, receive_tus, &out))
+        return out.result == OUT_OF_MEMORY ? OUT_OF_MEMORY : BAD_REPLY;
+    return out.result;
 }
 
 static int finish_request(Transaction* tx, uint8_t* base, int wait)
@@ -389,6 +336,10 @@ static int finish_request(Transaction* tx, uint8_t* base, int wait)
         fprintf(stderr, "[TUS] %s slot %u result=0x%08x\n",
                 tx->command == GET_DATA ? "Read" : "Write", tx->slot, tx->result);
     if (tx->result & 0x80000000u || !tx->read_remaining.size) release_reply(tx);
+    else {
+        rpcn_job_release(tx->job);
+        tx->job = NULL;
+    }
     return 1;
 }
 
@@ -414,10 +365,9 @@ static uint32_t get_data(Transaction* tx, PPUContext* ctx, uint8_t* base, uint64
     tx->slot = ARG(5);
     strcpy(tx->npid, npid);
     uint8_t packet[64];
-    Encoder e = {packet + COMM_ID_SIZE + 4, 0};
-    encode_target(&e, npid);
-    encode_number(&e, 2, tx->slot);
-    return queue_request(tx, packet, e.size);
+    RpcnProtoTusRequest r = {.user=tus_id(npid), .count=1, .slots={tx->slot}};
+    int n = encode_payload(GET_DATA, &r, packet, sizeof(packet));
+    return n < 0 ? INVALID : queue_request(tx, packet, n);
 }
 
 static uint32_t set_data(Transaction* tx, PPUContext* ctx, uint8_t* base, uint64_t size,
@@ -453,16 +403,14 @@ static uint32_t set_data(Transaction* tx, PPUContext* ctx, uint8_t* base, uint64
         clear_work(tx);
         return OUT_OF_MEMORY;
     }
-    Encoder e = {packet + COMM_ID_SIZE + 4, 0};
     tx->command = SET_DATA;
     tx->slot = ARG(5);
-    encode_target(&e, npid);
-    encode_number(&e, 2, tx->slot);
-    encode_bytes(&e, 3, tx->upload, total);
-    if (info_length) encode_bytes(&e, 4, base + info + 8, info_length);
-    encode_options(&e, 5, base, date, author);
+    RpcnProtoTusRequest r = {.user=tus_id(npid), .count=1, .slots={tx->slot},
+        .data={tx->upload,total}, .info={info_length ? base + info + 8 : NULL,info_length},
+        .author=tus_id(author), .has_date=!!date, .date=date ? PPU_LD(base,date) : 0};
+    int n = encode_payload(SET_DATA, &r, packet, total + INFO_MAX + 128);
     clear_work(tx);
-    uint32_t result = queue_request(tx, packet, e.size);
+    uint32_t result = n < 0 ? INVALID : queue_request(tx, packet, n);
     free(packet);
     return result;
 }
@@ -471,19 +419,20 @@ static uint32_t variables(Transaction* tx, PPUContext* ctx, uint8_t* base, uint6
                           unsigned command, const char* npid)
 {
     uint8_t packet[COMM_ID_SIZE + 4 + 64 + MAX_SLOTS * 17];
-    Encoder e = {packet + COMM_ID_SIZE + 4, 0};
-    encode_target(&e, npid);
+    RpcnProtoTusRequest r = {.user=tus_id(npid)};
+    char author[RPCN_NPID_SIZE] = {0};
     uint32_t out = 0, count = 1;
     if (command == ADD_VARIABLE) {
         out = ARG(7);
         uint32_t date = 0;
-        char author[RPCN_NPID_SIZE] = {0};
         if ((int32_t)ARG(5) < 0 || ARG(8) != VARIABLE_SIZE ||
             !guest_range(size, out, VARIABLE_SIZE) ||
             !read_options(base, size, ARG(9), &date, author)) return INVALID;
-        encode_number(&e, 2, ARG(5));
-        encode_number(&e, 3, ctx->r[6]);
-        encode_options(&e, 4, base, date, author);
+        r.slots[0] = ARG(5);
+        r.values[0] = (int64_t)ctx->r[6];
+        r.has_date = !!date;
+        r.date = date ? PPU_LD(base,date) : 0;
+        r.author = tus_id(author);
     } else {
         count = command == GET_VARIABLES ? ARG(8) : ARG(7);
         if (!count || count > MAX_SLOTS || !guest_range(size, ARG(5), count * 4))
@@ -498,17 +447,20 @@ static uint32_t variables(Transaction* tx, PPUContext* ctx, uint8_t* base, uint6
         for (uint32_t i = 0; i < count; i++) {
             uint32_t slot = PPU_LW(base, ARG(5) + i * 4);
             if ((int32_t)slot < 0) return INVALID;
-            encode_number(&e, 2, slot);
+            r.slots[i] = slot;
             if (command == SET_VARIABLES)
-                encode_number(&e, 3, PPU_LD(base, ARG(6) + i * 8));
+                r.values[i] = (int64_t)PPU_LD(base, ARG(6) + i * 8);
         }
     }
+    r.count = count;
+    int n = encode_payload(command, &r, packet, sizeof(packet));
+    if (n < 0) return INVALID;
     clear_work(tx);
     tx->command = command;
     tx->count = count;
     tx->out = out;
     tx->variable_delta = command == ADD_VARIABLE ? ctx->r[6] : 0;
-    return queue_request(tx, packet, e.size);
+    return queue_request(tx, packet, n);
 }
 
 static uint32_t tus_operation(const char* name, PPUContext* ctx, uint8_t* base, uint64_t size)
@@ -568,7 +520,7 @@ static uint32_t tus_operation(const char* name, PPUContext* ctx, uint8_t* base, 
 
 int game_tus_hle(const char* name, PPUContext* ctx, uint8_t* base, uint64_t size)
 {
-    if (!rpcn_enabled() || !config_get("GameServer", "Url")) return 0;
+    if (!rpcn_enabled() || !rpcn_game_server_url()) return 0;
     AcquireSRWLockExclusive(&tus_lock);
     ctx->r[3] = (uint64_t)(int64_t)(int32_t)tus_operation(name, ctx, base, size);
     ReleaseSRWLockExclusive(&tus_lock);

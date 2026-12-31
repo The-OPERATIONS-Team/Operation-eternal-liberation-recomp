@@ -1,0 +1,96 @@
+diff --git a/src/spu_lift.cpp b/src/spu_lift.cpp
+index b9ec0af..04b24a5 100644
+--- a/src/spu_lift.cpp
++++ b/src/spu_lift.cpp
+@@ -312,6 +312,29 @@ std::string spu_lift_image(const uint8_t* code, uint32_t base, uint32_t size, ui
+         if(off/4+1 < nslot && d.mnem &&
+            (!strncmp(d.mnem, "br", 2) || !strncmp(d.mnem, "bi", 2) || !strcmp(d.mnem, "iret")))
+             entries[off/4+1] = true;
++        // NPUB31347 c62580 clears local storage in eight-quadword groups.
++        // Keep all labels for partial entry and the original loop for wraparound.
++        if(pc == 0x6750 && !strcmp(fname, "spu_job_c62580")){
++            static const uint8_t clear_loop[] = {
++                0x1c, 0xe0, 0x04, 0x89, 0x24, 0x00, 0x02, 0x0b, 0x24, 0x00, 0x44, 0x0b,
++                0x24, 0x00, 0x84, 0x0b, 0x24, 0x00, 0xc4, 0x0b, 0x24, 0x01, 0x04, 0x0b,
++                0x24, 0x01, 0x44, 0x0b, 0x24, 0x01, 0x84, 0x0b, 0x1c, 0x20, 0x04, 0x04,
++                0x24, 0x01, 0xc4, 0x0b, 0x1c, 0x20, 0x04, 0x08, 0x21, 0x7f, 0xfa, 0x89,
++            };
++            if(size - off >= sizeof clear_loop + 4 && !memcmp(code + off, clear_loop, sizeof clear_loop))
++                body += R"({
++    uint32_t addr = c->r[8].w[0] & (SPU_LSMASK & ~15u);
++    uint32_t bytes = c->r[9].w[0];
++    if(bytes && !(bytes & 127u) && bytes <= SPU_LSMASK + 1u - addr &&
++       c->r[4].w[0] == c->r[8].w[0] && !(c->r[11].d[0] | c->r[11].d[1])){
++        memset(c->ls + addr, 0, bytes);
++        SPU_LANES4(c->r[8].w[i] += bytes; c->r[9].w[i] -= bytes;);
++        c->r[4] = c->r[8];
++        goto loc_6780;
++    }
++}
++)";
++        }
+         body += lanes_unrolled(one);
+     }
+
+diff --git a/tests/test-spu-clear.py b/tests/test-spu-clear.py
+new file mode 100644
+index 0000000..e772c30
+--- /dev/null
++++ b/tests/test-spu-clear.py
+@@ -0,0 +1,56 @@
++"""Usage: python tests/test-spu-clear.py SPU_LIFT CLANG (developer shell)."""
++from pathlib import Path
++import subprocess
++import sys
++import tempfile
++
++root = Path(__file__).resolve().parents[1]
++lift, clang = sys.argv[1:]
++loop = bytes.fromhex(
++    "1ce004892400020b2400440b2400840b2400c40b2401040b"
++    "2401440b2401840b1c2004042401c40b1c200408217ffa89"
++)
++with tempfile.TemporaryDirectory() as folder:
++    work = Path(folder)
++    def emit(name, image):
++        (work / "loop.bin").write_bytes(image)
++        subprocess.run([lift, work / "loop.bin", work / "loop.c", name,
++                        "--raw", "0x6750", "0x6750"], check=True)
++        return (work / "loop.c").read_text().split("const uint32_t " + name + "_range")[0]
++
++    # Finish with a nop so the exit falls out of the generated body.
++    image = loop + bytes.fromhex("40200000")
++    name = "spu_job_c62580"
++    fast = emit(name, image)
++    assert "memset(" in fast
++    assert "memset(" not in emit(name, bytes([image[0] ^ 1]) + image[1:])
++    ref = emit("full", image)
++    (work / "check.c").write_text(fast + ref + """
++#include <assert.h>
++static _Alignas(16) unsigned char x[0x40000], y[0x40000];
++int main(void){
++    unsigned seed = 1;
++    for(unsigned k=0; k<4096; k++){
++        SPUContext a = {0}, b;
++        memset(x, 0xa5, sizeof x);
++        memset(y, 0xa5, sizeof y);
++        for(int i=0; i<128; ++i)
++            for(int j=0; j<4; ++j)
++                a.r[i].w[j] = (seed = seed * 1664525u + 1013904223u);
++        if(k%4) memset(&a.r[11],0,16);
++        a.r[8].w[0] = k%2 ? seed & 0x7fff : seed >> 8;
++        a.r[4].w[0] = a.r[8].w[0] + (k%11 ? 0 : 16);
++        a.r[9].w[0] = 128 * (1 + k%2048);
++        a.pc = 0x6750;
++        if(k%7==0){ a.pc += 4*(1+k%11); }
++        b = a; a.ls = x; b.ls = y;
++        full(&a); spu_job_c62580(&b);
++        assert(a.pc==b.pc && !memcmp(a.r,b.r,sizeof a.r));
++        assert(!memcmp(x,y,sizeof x));
++    }
++}
++""")
++    exe = work / "check.exe"
++    subprocess.run([clang, "-I", root / "gen", "-O2", "-march=x86-64-v3",
++                    work / "check.c", "-o", exe], check=True)
++    subprocess.run([exe], check=True)

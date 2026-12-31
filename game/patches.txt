@@ -50,6 +50,7 @@
 0x00127530 0x4bfa33d1 guard extern int ppu_campaign_cleared(void); if (ppu_campaign_cleared()) ctx->r[3] = 8;
 0x0012759c 0x4bfa3419 guard extern int ppu_campaign_cleared(void); if (ppu_campaign_cleared()) ctx->r[3] = 1;
 0x00127640 0x4bfa3415 guard extern int ppu_campaign_cleared(void); if (ppu_campaign_cleared()) ctx->r[3] = 1;
+0x000f0b7c 0x4bfa670d guard extern int ppu_allow_room_rejoin(void); if (ppu_allow_room_rejoin()) {}
 0x002a33ac 0xc3e90054 replace ; extern int ppu_long_missions(void); const int long_mission = ppu_long_missions(); ctx->f[31] = long_mission ? 1800.0 : PPU_LFS(base,(uint32_t)(ctx->r[9]+84));
 0x002a36f4 0xefe00372 guard if (long_mission) ctx->f[31] = 1800.0;
 0x002a33d0 0x409e02a4 guard if (long_mission) {}

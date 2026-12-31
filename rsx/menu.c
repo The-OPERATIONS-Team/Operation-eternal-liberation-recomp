@@ -72,6 +72,10 @@ static const Row game_rows[] = {
      "Applies when the next mission timer starts.\nUse the same setting as other players."},
     {"Disable Camera Shake", SETTING_NO_CAMERA_SHAKE, LIST(off_on),
      "Disable flight camera shake in desktop mode.\nApplies immediately without restarting."},
+    {"Ignore Penalty Filter", SETTING_IGNORE_PENALTY_FILTER, LIST(off_on),
+     "Search across all penalty ranks on the next search.\nDoes not change your rank or hosted room."},
+    {"Allow Room Rejoin", SETTING_ALLOW_ROOM_REJOIN, LIST(off_on),
+     "Keep rooms searchable after you leave them.\nApplies the next time you leave a room."},
 };
 static const Row texture_rows[] = {
     {"Texture Replacements", SETTING_TEXTURE_REPLACEMENTS, LIST(off_on),

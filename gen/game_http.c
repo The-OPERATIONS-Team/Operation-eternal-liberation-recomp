@@ -1,4 +1,5 @@
 #include "game_http.h"
+#include "rpcn.h"
 #include "config.h"
 
 #define WIN32_LEAN_AND_MEAN
@@ -331,7 +332,7 @@ static uint32_t transaction_call(HttpTransaction* tx, const char* name, PPUConte
 
 int game_http_hle(const char* name, PPUContext* ctx, uint8_t* base, uint64_t size)
 {
-    const char* origin = config_get("GameServer", "Url");
+    const char* origin = rpcn_game_server_url();
     if (!origin) return 0;
     if (!strcmp(name, "cellHttpInit")) {
         InitOnceExecuteOnce(&origin_once, init_origin, (void*)origin, NULL);

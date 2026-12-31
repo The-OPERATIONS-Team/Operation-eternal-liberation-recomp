@@ -1,11 +1,11 @@
-#ifndef ACI_MATCHING_PROTO_H
-#define ACI_MATCHING_PROTO_H
+#ifndef ACI_TEST_WIRE_REFERENCE_H
+#define ACI_TEST_WIRE_REFERENCE_H
 
 #include <stdint.h>
 #include <stddef.h>
 #include <string.h>
 
-typedef struct { const uint8_t* data; size_t size; } PbView;
+typedef ByteView PbView;
 typedef struct { uint8_t* data; size_t size, capacity; int error; } PbWriter;
 
 static inline void pb_raw(PbWriter* w, const void* data, size_t size)

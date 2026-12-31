@@ -121,6 +121,8 @@ A few settings in `config.ini`:
 | `[Game] OelDebug` | Enable OEL debug script callbacks (default 1). Set to 0 to use the original checks |
 | `[Game] CampaignCleared` | Report eight campaign clears and both completion flags to scripts (default 1). Set to 0 for actual progress. This does not grant rewards |
 | `[Game] LongMissions` | F4 > Game > 30-Minute Missions. Off (0) by default. Changes apply when the next mission timer initializes. Use the same value on all clients |
+| `[Game] IgnorePenaltyFilter` | F4 > Game > Ignore Penalty Filter. On (1) by default. The next room search includes all penalty ranks. Set to 0 to restore the game's filter. Your rank and hosted room attributes stay unchanged. |
+| `[Game] AllowRoomRejoin` | F4 > Game > Allow Room Rejoin. On (1) by default. Leaving a room no longer adds it to the local exclusion list. Existing entries expire normally. Set to 0 to resume recording departures. |
 | `[Audio] Volume` | Master volume, default `1.0` |
 | `[Input] GamepadForegroundOnly` | `1` requires window focus for gamepads and is the default. `0` allows gamepads to work in the background. Keyboard input always requires focus |
 | `[Video] WindowMode` | `windowed` or `borderless`, which fills the screen. Defaults to `windowed` |
@@ -187,7 +189,15 @@ In the immersive view the game draws buildings, terrain and trees wherever you l
 
 ### RPCN sign-in
 
-Fill in the `[RPCN]` section to use RPCN protocol 32. Leave `Host` blank for offline mode.
+Online play requires the matching Windows x64 `rpcn-protobuf.dll` (ABI 7) beside
+`game.exe`. See [DLL build and installation](rpcn-protobuf/README.md). You can
+also pass `-DRPCN_PROTO_DLL=<absolute DLL path>` when configuring the generated
+game with CMake to copy the DLL after linking. Offline builds need no DLL.
+If RPCN is configured and the DLL is missing or incompatible, the game
+automatically uses offline mode for this session, including local HTTP and
+save handling. Restore the matching DLL and restart to reconnect.
+
+Fill in the `[RPCN]` section to use RPCN protocol 34. Servers advertising a different protocol are rejected before credentials are sent. Leave `Host` blank for offline mode.
 
 | Key | Value |
 | --- | --- |

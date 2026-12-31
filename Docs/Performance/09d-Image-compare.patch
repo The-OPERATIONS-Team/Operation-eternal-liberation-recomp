@@ -1,0 +1,12 @@
+--- a/gen/ppu_rt.c
++++ b/gen/ppu_rt.c
+@@ -2031,6 +2031,9 @@
+ static uint32_t jobimg_diff(const uint8_t* st, const uint8_t* ref,
+                             uint32_t lo, uint32_t hi, uint32_t delta, uint32_t delta2){
+     for (uint32_t o = lo; o < hi; ){
++        // Skip only identical spans. Relocated words and the first differing
++        // byte still follow the original checks, including partial tails.
++        if (hi - o >= 32 && !memcmp(st + o, ref + o, 32)){ o += 32; continue; }
+         if (st[o] == ref[o]){ o++; continue; }
+         uint32_t w = o & ~3u;
+         if (w >= lo && w + 4 <= hi){

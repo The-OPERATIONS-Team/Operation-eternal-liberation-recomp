@@ -1552,6 +1552,8 @@ static DWORD WINAPI poke_thread(LPVOID p){
 int ppu_oel_debug(void){ return settings_at_start(SETTING_OEL_DEBUG); }
 int ppu_campaign_cleared(void){ return settings_at_start(SETTING_CAMPAIGN_CLEARED); }
 int ppu_long_missions(void){ return settings_get(SETTING_LONG_MISSIONS); }
+// Skip the Lua AddLeftRoomParam history write. Matching2 still leaves normally.
+int ppu_allow_room_rejoin(void){ return settings_get(SETTING_ALLOW_ROOM_REJOIN); }
 int ppu_no_camera_shake(void){ return settings_get(SETTING_NO_CAMERA_SHAKE); }
 
 int ppu_acipatch(uint32_t* n){
@@ -5153,7 +5155,7 @@ static int misc_hle(const char* name, PPUContext* ctx){
     if (IS("sceNpTusCreateTitleCtx")){ R(3)=1; return 1; }
     if (IS("sceNpTusCreateTransactionCtx")){ R(3)=2; return 1; }
     if (IS("sceNpTssGetData")){
-        if (config_get("GameServer", "Url") || (int32_t)R(4) == TSS_OVERLAY_SLOT) {
+        if (rpcn_game_server_url() || (int32_t)R(4) == TSS_OVERLAY_SLOT) {
             R(3)=tss_read(ctx); return 1;
         }
         uint32_t st=(uint32_t)R(5), stsz=(uint32_t)R(6);

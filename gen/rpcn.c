@@ -13,12 +13,13 @@
 #include <string.h>
 
 #include "rpcn.h"
+#include "rpcn_proto.h"
 #include "rpcn_password.h"
 #include "game_p2p.h"
 #include "config.h"
 
 enum {
-    RPCN_HEADER = 15, RPCN_PROTOCOL = 32, RPCN_BODY_MAX = 1024 * 1024 + 4096,
+    RPCN_HEADER = 15, RPCN_PROTOCOL = 34, RPCN_BODY_MAX = 1024 * 1024 + 4096,
     RPCN_LOGIN = 0, RPCN_REQUEST_TICKET = 28, RPCN_GET_NETWORK_TIME = 37,
     RPCN_REPLY = 1, RPCN_NOTIFICATION = 2, RPCN_SERVER_INFO = 3,
     RPCN_IO_MS = 5000, RPCN_HEARTBEAT_MS = 5000,
@@ -69,7 +70,7 @@ struct RpcnJob {
 static RpcnJob* job_head;
 static RpcnJob* job_tail;
 
-enum { ROOM_NOTIFICATIONS = 32, ROOM_PACKET_MAX = 65536 };
+enum { ROOM_NOTIFICATIONS = 32, ROOM_PACKET_MAX = RPCN_NOTIFICATION_MAX };
 typedef struct { uint8_t* data; size_t size; unsigned type; } Notification;
 static Notification room_notifications[ROOM_NOTIFICATIONS];
 static unsigned notification_read, notification_count;
@@ -673,9 +674,15 @@ static int login(RpcnConnection* conn, const RpcnConfig* cfg, RpcnProfile* info)
     unsigned char header[RPCN_HEADER], version[4];
     ULONGLONG deadline = io_deadline(conn);
     if (!read_header(conn, header, deadline) || header[0] != RPCN_SERVER_INFO ||
+        get_le(header + 1, 2) != 0 || get_le(header + 7, 8) != 0 ||
         get_le(header + 3, 4) != RPCN_HEADER + sizeof(version) ||
-        !tls_read(conn, version, sizeof(version), deadline) || get_le(version, 4) != RPCN_PROTOCOL) {
-        fprintf(stderr, "[RPCN] Expected server protocol %u.\n", RPCN_PROTOCOL);
+        !tls_read(conn, version, sizeof(version), deadline)) {
+        fprintf(stderr, "[RPCN] Invalid or incomplete server announcement.\n");
+        return 0;
+    }
+    unsigned actual = (unsigned)get_le(version, sizeof(version));
+    if (actual != RPCN_PROTOCOL) {
+        fprintf(stderr, "[RPCN] Expected server protocol %u, received %u.\n", RPCN_PROTOCOL, actual);
         return 0;
     }
 
@@ -899,11 +906,20 @@ static DWORD WINAPI session_main(void* unused)
 
 int rpcn_enabled(void)
 {
-    return config_get("RPCN", "Host") != NULL;
+    return config_get("RPCN", "Host") && rpcn_proto_load();
+}
+
+const char* rpcn_game_server_url(void)
+{
+    // Preserve standalone HTTP configurations. When RPCN was requested but
+    // its codec cannot load, keep offline tickets away from the HTTP server.
+    if (config_get("RPCN", "Host") && !rpcn_proto_load()) return NULL;
+    return config_get("GameServer", "Url");
 }
 
 void rpcn_start(void)
 {
+    if (!rpcn_enabled()) return;
     AcquireSRWLockExclusive(&session_lock);
     if (status == RPCN_DISABLED || status == RPCN_FAILED) {
         ticket.ready = 0;

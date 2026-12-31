@@ -6,7 +6,8 @@
 #include <stdlib.h>
 #include "config.h"
 #include "rpcn.h"
-#include "matching_proto.h"
+#include "rpcn_proto.h"
+#include <string.h>
 #include "game_p2p.h"
 
 // One UDP mapping carries RPCN registration, SIGN v3 and virtual datagram ports.
@@ -616,27 +617,28 @@ static void incoming(int len, struct sockaddr_in from, uint64_t now)
     c->count++;
 }
 
-static int read_endpoint(PeerInfo* info, PbView msg)
+// Command 27 includes a status byte. Notification 12 starts at the LE length.
+static int read_endpoint(PeerInfo* info, const uint8_t* data, size_t size, int helper)
 {
-    PbField f[3];
-    if (!pb_record(msg, f, 3) || f[1].bytes.size != 4) return 0;
-    const uint8_t* ip = f[1].bytes.data;
-    uint64_t port = pb_unwrap(f[2]);
-    if (!ip[0] || ip[0] >= 224 || !port || port > UINT16_MAX) return 0;
-    memcpy(&info->ip, ip, 4);
-    info->port = (uint16_t)port;
+    const size_t prefix = helper ? 4 : 5;
+    const size_t limit = helper ? RPCN_NOTIFICATION_MAX : RPCN_SIGNAL_REPLY_MAX;
+    if (!data || size <= prefix || size > limit || (!helper && data[0])) return 0;
+    uint32_t n;
+    memcpy(&n, data + prefix - 4, 4);
+    if (n != size - prefix) return 0;
+    data += prefix;
+    const RpcnProtoApi* api = rpcn_proto_load();
+    RpcnProtoEndpoint ep;
+    if (!api || !(helper ? api->decode_helper : api->decode_endpoint)(data, n, &ep)) return 0;
+    memcpy(&info->ip, ep.ip, 4);
+    info->port = ep.port;
     return 1;
 }
 
 void signaling_helper(const uint8_t* data, size_t size)
 {
-    uint32_t n;
-    PbField f[3];
     Peer temp = {0};
-    if (size < 4) return;
-    memcpy(&n, data, 4);
-    if (n != size - 4 || !pb_record((PbView){data+4,n}, f, 3) ||
-        !read_endpoint(&temp.info, f[2].bytes)) return;
+    if (!read_endpoint(&temp.info, data, size, 1)) return;
     AcquireSRWLockExclusive(&guard);
     if (udp != INVALID_SOCKET) signal_peer(&temp, 7, 0, 0); // SIGN info for NAT traversal
     ReleaseSRWLockExclusive(&guard);
@@ -681,10 +683,7 @@ static void resolve_peer(Peer* p)
     const unsigned char* reply;
     size_t size;
     if (!rpcn_job_result(p->lookup, 0, &reply, &size)) return;
-    uint32_t n = 0;
-    if (size >= 5) memcpy(&n, reply + 1, 4);
-    if (size < 5 || reply[0] || n != size - 5 ||
-        !read_endpoint(&p->info, (PbView){reply+5,n})) {
+    if (!read_endpoint(&p->info, reply, size, 0)) {
         fprintf(stderr, "[SIGN] RPCN lookup failed conn=%u code=%d.\n",
                 p->connection, size ? reply[0] : -1);
         disconnected(p, 0x8002a80f);
@@ -1095,7 +1094,7 @@ static uint32_t signal_call(const char* name, PPUContext* ctx, uint8_t* b, uint6
         if (!p) return 0x8002a817;
         if (request && p->request) return 0x8002a814;
         if (!p->info.status) {
-            RpcnJob* job = rpcn_submit(27, npid, strlen(npid)+1, 256);
+            RpcnJob* job = rpcn_submit(27, npid, strlen(npid)+1, RPCN_SIGNAL_REPLY_MAX);
             if (!job) return 0x8002a80f;
             clear_peer(p);
             p->lookup = job;
