@@ -217,6 +217,27 @@ int32_t __cdecl encode_room(uint32_t command, const RpcnProtoRoomRequest* in,
         in->int_count > RPCN_PROTO_ITEMS || in->group_count > RPCN_PROTO_ITEMS) return -1;
     try {
         switch (command) {
+        case RPCN_PROTO_GET_MEMBER: {
+            np2_structs::GetRoomMemberDataInternalRequest msg;
+            msg.set_roomid(in->room);
+            msg.mutable_memberid()->set_value(in->member_id);
+            for (uint32_t i = 0; i < in->id_count; ++i) msg.add_attrid()->set_value(in->ids[i]);
+            return serialize(msg, out, capacity);
+        }
+        case RPCN_PROTO_SET_MEMBER: {
+            np2_structs::SetRoomMemberDataInternalRequest msg;
+            msg.set_roomid(in->room);
+            msg.mutable_memberid()->set_value(in->member_id);
+            msg.mutable_teamid()->set_value(in->team);
+            if (!add_bins(in->bins, msg.mutable_roommemberbinattrinternal())) return -1;
+            return serialize(msg, out, capacity);
+        }
+        case RPCN_PROTO_SET_USER: {
+            np2_structs::SetUserInfo msg;
+            msg.mutable_serverid()->set_value(in->server);
+            if (!add_bins(in->bins, msg.mutable_userbinattr())) return -1;
+            return serialize(msg, out, capacity);
+        }
         case RPCN_PROTO_LEAVE: {
             np2_structs::LeaveRoomRequest msg;
             msg.set_roomid(in->room);
@@ -285,6 +306,133 @@ int32_t __cdecl decode_internal(const uint8_t* data, uint32_t size,
         if (!matching_wire::valid(data, n, matching_wire::Scope::Internal) ||
             !msg.ParseFromArray(data, n)) return 0;
         return deliver(msg, nullptr, sink, context);
+    } catch (...) {
+        return 0;
+    }
+}
+
+int32_t __cdecl decode_members(uint32_t command, const uint8_t* data, uint32_t size,
+                              RpcnProtoMemberSink sink, void* context) noexcept
+{
+    using namespace matching_wire;
+    if (!data || !sink || size > RPCN_MATCH_REPLY_MAX) return 0;
+    try {
+        const int n = static_cast<int>(size);
+        if (command == RPCN_PROTO_GET_MEMBER) {
+            np2_structs::RoomMemberDataInternal msg;
+            RpcnProtoMember member{};
+            if (!valid(data, n, Scope::Member) || !msg.ParseFromArray(data, n) ||
+                !member_view(msg, member)) return 0;
+            return sink(context, &member, 1);
+        }
+        if (command != RPCN_PROTO_EXTERNAL_MEMBERS) return 0;
+        np2_structs::GetRoomMemberDataExternalListResponse msg;
+        if (!valid(data, n, Scope::MemberList) || !msg.ParseFromArray(data, n) ||
+            msg.members_size() > RPCN_PROTO_ITEMS) return 0;
+        std::vector<RpcnProtoMember> members(msg.members_size());
+        for (int i = 0; i < msg.members_size(); ++i) {
+            const auto& src = msg.members(i);
+            const auto& user = src.userinfo();
+            if (user.npid().empty() || user.npid().size() > 16) return 0;
+            auto& dst = members[i];
+            dst.npid = view(user.npid());
+            dst.name = view(user.onlinename());
+            dst.avatar = view(user.avatarurl());
+            dst.joined = src.joindate();
+            dst.role = static_cast<uint8_t>(src.role().value());
+        }
+        return sink(context, members.data(), msg.members_size());
+    } catch (...) {
+        return 0;
+    }
+}
+
+namespace {
+struct SnapshotSink {
+    RpcnProtoNoticeSink sink;
+    void* context;
+};
+
+int32_t __cdecl room_changed(void* opaque, const RpcnProtoInternalRoom* room)
+{
+    const auto& callback = *static_cast<SnapshotSink*>(opaque);
+    RpcnProtoNotice notice{};
+    notice.snapshot = room;
+    return callback.sink(callback.context, &notice);
+}
+
+template<class T>
+bool notice_fields(const T& msg, RpcnProtoNotice& notice)
+{
+    const auto& opt = msg.optdata();
+    if (opt.len() > 16 || opt.len() > opt.data().size()) return false;
+    notice.cause = static_cast<uint8_t>(msg.eventcause().value());
+    notice.presence = view(opt.data());
+    notice.presence.size = opt.len();
+    return true;
+}
+
+int32_t member_transition(const np2_structs::RoomMemberUpdateInfo& msg,
+                          const np2_structs::SignalingAddr* addr,
+                          RpcnProtoNoticeSink sink, void* context)
+{
+    RpcnProtoMember member{};
+    RpcnProtoNotice notice{};
+    if (!notice_fields(msg, notice) || !member_view(msg.roommemberdatainternal(), member)) return 0;
+    notice.member = &member;
+    if (addr && addr->ip().size() == 4 && addr->port().value()) {
+        std::memcpy(notice.endpoint.ip, addr->ip().data(), 4);
+        notice.endpoint.port = static_cast<uint16_t>(addr->port().value());
+    }
+    return sink(context, &notice);
+}
+} // namespace
+
+int32_t __cdecl decode_notice(uint32_t type, uint64_t room, const uint8_t* data, uint32_t size,
+                             RpcnProtoNoticeSink sink, void* context) noexcept
+{
+    using namespace matching_wire;
+    if (!room || !data || !sink || size > RPCN_NOTIFICATION_MAX - (type ? 12 : 4)) return 0;
+    const int n = static_cast<int>(size);
+    try {
+        switch (type) {
+        case 0: {
+            np2_structs::NotificationUserJoinedRoom msg;
+            if (!valid(data, n, Scope::Joined) || !msg.ParseFromArray(data, n) ||
+                msg.room_id() != room) return 0;
+            return member_transition(msg.update_info(), &msg.signaling(), sink, context);
+        }
+        case 1: {
+            np2_structs::RoomMemberUpdateInfo msg;
+            if (!valid(data, n, Scope::Left) || !msg.ParseFromArray(data, n)) return 0;
+            return member_transition(msg, nullptr, sink, context);
+        }
+        case 2: {
+            np2_structs::RoomUpdateInfo msg;
+            RpcnProtoNotice notice{};
+            if (!valid(data, n, Scope::Destroyed) || !msg.ParseFromArray(data, n) ||
+                !notice_fields(msg, notice)) return 0;
+            notice.error = msg.errorcode();
+            return sink(context, &notice);
+        }
+        case 3: {
+            np2_structs::RoomDataInternalUpdateInfo msg;
+            if (!valid(data, n, Scope::RoomChange) || !msg.ParseFromArray(data, n) ||
+                msg.newroomdatainternal().roomid() != room) return 0;
+            SnapshotSink callback{sink, context};
+            return deliver(msg.newroomdatainternal(), nullptr, room_changed, &callback);
+        }
+        case 4: {
+            np2_structs::RoomMemberDataInternalUpdateInfo msg;
+            RpcnProtoMember member{};
+            RpcnProtoNotice notice{};
+            if (!valid(data, n, Scope::MemberChange) || !msg.ParseFromArray(data, n) ||
+                !member_view(msg.newroommemberdatainternal(), member)) return 0;
+            notice.member = &member;
+            return sink(context, &notice);
+        }
+        default: return 0;
+        }
     } catch (...) {
         return 0;
     }

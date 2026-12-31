@@ -1,5 +1,7 @@
 // Exercise the existing Matching2 array builder and encoder directly.
+#define rpcn_room_notification test_room_notification
 #include "game_matching.c"
+#undef rpcn_room_notification
 #include "abi.h"
 #include "fixtures.h"
 #include <assert.h>
@@ -451,4 +453,126 @@ void compare_room_data(void)
     req = (Request){.command=SET_INTERNAL};
     assert(!decode_reply(&req,result,1) && decode_reply(&req,result,2)==SERVER_FAILURE);
     puts("PASS leave, room data requests, masks, snapshots and status-only replies");
+}
+
+static void member_request_case(unsigned cmd, const uint8_t* fixture, size_t n)
+{
+    uint8_t mem[256] = {0}, a[128], b[128];
+    Guest guest = {mem,sizeof(mem)};
+    const uint32_t p = 16;
+    if (cmd == SET_USER) PPU_STH(mem,p,3);
+    else PPU_STD(mem,p,UINT64_C(0x100000002));
+    if (cmd == GET_MEMBER) PPU_STH(mem,p+8,17);
+    uint32_t pair = p + (cmd == SET_USER ? 4 : cmd == GET_MEMBER ? 16 : 24);
+    PPU_STW(mem,pair,128);
+    PPU_STW(mem,pair+4,1);
+    PPU_STH(mem,128,cmd == SET_USER ? 0x5f : 0x59);
+    PPU_STW(mem,132,160);
+    PPU_STW(mem,136,3);
+    mem[160]=1;
+    mem[162]=3;
+    PbWriter old = {a,0,sizeof(a)}, current = {b,0,sizeof(b)};
+    write_request(&old,cmd,guest,p);
+    assert(!old.error && encode_room_request(rpcn_proto_load(),cmd,&current,guest,p));
+    assert(old.size == n && current.size == n && !memcmp(a,b,n) && !memcmp(b,fixture,n));
+    PPU_STW(mem,pair+4,65);
+    assert(!encode_room_request(rpcn_proto_load(),cmd,&current,guest,p));
+}
+
+static void member_reply_case(unsigned cmd, const uint8_t* wire, size_t n)
+{
+    EventData old = {.bytes=calloc(1,REPLY_CAP)};
+    assert(old.bytes);
+    if (cmd == GET_MEMBER) {
+        allocate(&old,4,4);
+        uint32_t at = allocate(&old,80,8);
+        point(&old,0,at);
+        assert(member(&old,at,(PbView){wire,n},1));
+    } else assert(list_reply(&old,cmd,(PbView){wire,n}));
+    Request req = {.command=cmd};
+    uint8_t frame[1024] = {0};
+    assert(n <= sizeof(frame)-5);
+    write_le(frame+1,n,4);
+    memcpy(frame+5,wire,n);
+    assert(!decode_reply(&req,frame,n+5));
+    assert(old.size == req.data.size && old.count == req.data.count);
+    assert(!memcmp(old.bytes,req.data.bytes,old.size));
+    assert(!memcmp(old.pointers,req.data.pointers,old.count*sizeof(uint32_t)));
+    free(old.bytes);
+    free(req.data.bytes);
+}
+
+// Feed one framed notification through the real dispatcher and event arena.
+static unsigned pending_type;
+static uint64_t pending_room;
+static PbView pending;
+int test_room_notification(unsigned* type, void* bytes, size_t capacity, size_t* size)
+{
+    if (!pending.data) return 0;
+    *type = pending_type;
+    unsigned prefix = pending_type ? 8 : 0;
+    *size = prefix + 4 + pending.size;
+    assert(*size <= capacity);
+    if (prefix) write_le(bytes,pending_room,8);
+    write_le((uint8_t*)bytes+prefix,pending.size,4);
+    memcpy((uint8_t*)bytes+prefix+4,pending.data,pending.size);
+    pending.data = NULL;
+    return 1;
+}
+
+static void notice_case(unsigned type, unsigned code, const uint8_t* wire, size_t n)
+{
+    EventData old = {.bytes=calloc(1,REPLY_CAP)};
+    PbView addr = {0};
+    assert(old.bytes && legacy_notice(&old,type,(PbView){wire,n},&addr));
+    MatchingEvent e = {0};
+    pending_type = type;
+    pending_room = context.room;
+    pending = (PbView){wire,n};
+    assert(room_notification(&e) && e.room == pending_room && e.event == code && e.key);
+    Request* req = NULL;
+    for (unsigned i=0; i<MAX_REQUESTS; ++i)
+        if (requests[i].used && requests[i].event.key == e.key) req = &requests[i];
+    assert(req && old.size == e.size && old.count == req->data.count);
+    assert(!memcmp(old.bytes,req->data.bytes,old.size));
+    assert(!memcmp(old.pointers,req->data.pointers,old.count*sizeof(uint32_t)));
+    if (type == 2) {
+        assert(!context.room && req->data.bytes[0]==3 && PPU_LW(req->data.bytes,4)==(uint32_t)-12);
+    } else if (type == 1) assert(!cached_member(17));
+    else assert(cached_member(17) && cached_member(17)->length == 3);
+    clear_request(req);
+    free(old.bytes);
+}
+
+void compare_members(void)
+{
+    member_request_case(GET_MEMBER,get_member_request,sizeof(get_member_request));
+    member_request_case(SET_MEMBER,set_member_request,sizeof(set_member_request));
+    member_request_case(SET_USER,set_user_request,sizeof(set_user_request));
+    member_reply_case(GET_MEMBER,member_response,sizeof(member_response));
+    member_reply_case(EXTERNAL_MEMBERS,external_members_response,sizeof(external_members_response));
+    member_reply_case(EXTERNAL_MEMBERS,external_members_response,0);
+    context.room_callback = 1;
+    context.room = 123;
+    solo_sortie = 1;
+    MatchingEvent e = {0};
+    pending_type = 0;
+    pending = (PbView){notice_join,sizeof(notice_join)};
+    assert(!room_notification(&e) && solo_sortie);
+    pending_type = 2;
+    pending_room = 124;
+    pending = (PbView){notice_destroy,sizeof(notice_destroy)};
+    assert(!room_notification(&e) && context.room == 123 && solo_sortie);
+    pending_room = 123;
+    const uint8_t invalid[] = {26,2,16,17};
+    pending = (PbView){invalid,sizeof(invalid)};
+    assert(!room_notification(&e) && context.room == 123 && solo_sortie);
+    context.room = UINT64_C(0x100000002);
+    notice_case(0,0x1101,notice_join,sizeof(notice_join));
+    assert(!solo_sortie);
+    notice_case(3,0x1106,notice_room,sizeof(notice_room));
+    notice_case(4,0x1107,notice_member,sizeof(notice_member));
+    notice_case(1,0x1102,notice_leave,sizeof(notice_leave));
+    notice_case(2,0x1104,notice_destroy,sizeof(notice_destroy));
+    puts("PASS member queries, user attributes, five callbacks and stale notification rejection");
 }

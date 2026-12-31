@@ -12,7 +12,8 @@ using google::protobuf::internal::WireFormatLite;
 // the original wire width of the PS3 uint8/uint16 wrappers only. Skip all
 // other fields (including opaque binary attributes) via Protobuf Lite.
 enum class Scope { Reply, ExternalList, Room, Group, Attribute, U8, U16,
-                   Create, Join, Internal, Member, RoomAttr, MemberAttr, Peer, Endpoint };
+                   Create, Join, Internal, Member, RoomAttr, MemberAttr, Peer, Endpoint,
+                   MemberList, ExternalMember, Joined, Left, Destroyed, RoomChange, MemberChange, Presence };
 inline bool check_widths(CodedInputStream& in, Scope scope)
 {
     using Room = np2_structs::RoomDataExternal;
@@ -20,7 +21,8 @@ inline bool check_widths(CodedInputStream& in, Scope scope)
         const auto tag = in.ReadTag();
         if (!tag) return false;
         if (((scope == Scope::U8 || scope == Scope::U16) && tag == 8) ||
-            (scope == Scope::Member && tag == (3 << 3))) {
+            (scope == Scope::Member && tag == (3 << 3)) ||
+            (scope == Scope::Presence && tag == (2 << 3))) {
             const auto start = in.CurrentPosition();
             uint64_t value;
             if (!in.ReadVarint64(&value) || in.CurrentPosition() - start > 3 ||
@@ -70,6 +72,16 @@ inline bool check_widths(CodedInputStream& in, Scope scope)
         } else if (scope == Scope::RoomAttr && field == 2) nested = Scope::U16;
         else if ((scope == Scope::RoomAttr && field == 3) ||
                  (scope == Scope::MemberAttr && field == 2)) nested = Scope::Attribute;
+        else if (scope == Scope::MemberList && field == 1) nested = Scope::ExternalMember;
+        else if (scope == Scope::ExternalMember && field == 3) nested = Scope::U8;
+        else if (scope == Scope::Joined && field == 2) nested = Scope::Left;
+        else if (scope == Scope::Joined && field == 3) nested = Scope::Endpoint;
+        else if (scope == Scope::Left && field == 1) nested = Scope::Member;
+        else if (scope == Scope::Left && field == 2) nested = Scope::U8;
+        else if (scope == Scope::Destroyed && field == 1) nested = Scope::U8;
+        else if ((scope == Scope::Left || scope == Scope::Destroyed) && field == 3) nested = Scope::Presence;
+        else if (scope == Scope::RoomChange && field == 1) nested = Scope::Internal;
+        else if (scope == Scope::MemberChange && field == 1) nested = Scope::Member;
         if (scope == nested) {
             if (!WireFormatLite::SkipField(&in, tag)) return false;
         } else {

@@ -7,7 +7,7 @@
 extern "C" {
 #endif
 
-#define RPCN_PROTO_ABI 5u
+#define RPCN_PROTO_ABI 6u
 /* RPCN body capacities include status (replies only) and length prefix. */
 enum { RPCN_SIGNAL_REPLY_MAX = 256, RPCN_NOTIFICATION_MAX = 65536 };
 #define RPCN_PROTO_ENTRY "rpcn_proto_get_api"
@@ -103,7 +103,7 @@ typedef struct {
     uint64_t joined;
     uint32_t flags, attr_count;
     uint16_t id;
-    uint8_t team, nat, has_group;
+    uint8_t team, nat, has_group, role;
     RpcnProtoInternalAttr attrs[RPCN_PROTO_ITEMS];
 } RpcnProtoMember;
 
@@ -127,20 +127,35 @@ typedef struct {
 typedef int32_t (__cdecl *RpcnProtoEnterSink)(void*, const RpcnProtoInternalRoom*);
 
 enum { RPCN_PROTO_LEAVE = 16, RPCN_PROTO_EXTERNAL_LIST = 18,
-       RPCN_PROTO_SET_EXTERNAL = 19, RPCN_PROTO_GET_INTERNAL = 20, RPCN_PROTO_SET_INTERNAL = 21 };
+       RPCN_PROTO_SET_EXTERNAL = 19, RPCN_PROTO_GET_INTERNAL = 20, RPCN_PROTO_SET_INTERNAL = 21,
+       RPCN_PROTO_GET_MEMBER = 22, RPCN_PROTO_SET_MEMBER = 23, RPCN_PROTO_SET_USER = 24,
+       RPCN_PROTO_EXTERNAL_MEMBERS = 62 };
 
 typedef struct {
     uint64_t room, password_mask;
     RpcnProtoBytes presence;
     uint32_t flag_filter, flags;
     uint32_t room_count, id_count, int_count, group_count;
-    uint8_t has_mask;
+    uint8_t has_mask, team;
+    uint16_t member_id, server;
     uint64_t rooms[RPCN_PROTO_ITEMS];
     uint16_t ids[RPCN_PROTO_ITEMS];
     RpcnProtoIntAttr ints[RPCN_PROTO_ITEMS];
     RpcnProtoGroup groups[RPCN_PROTO_ITEMS];
     RpcnProtoBins bins, searchable;
 } RpcnProtoRoomRequest;
+
+/* All notification and member views expire when their sink returns. */
+typedef struct {
+    const RpcnProtoMember* member;
+    const RpcnProtoInternalRoom* snapshot;
+    RpcnProtoBytes presence;
+    RpcnProtoEndpoint endpoint;
+    uint8_t cause;
+    int32_t error;
+} RpcnProtoNotice;
+typedef int32_t (__cdecl *RpcnProtoNoticeSink)(void*, const RpcnProtoNotice*);
+typedef int32_t (__cdecl *RpcnProtoMemberSink)(void*, const RpcnProtoMember*, uint32_t);
 
 typedef struct {
     uint32_t abi_version;
@@ -155,11 +170,13 @@ typedef struct {
     /* Commands 14 and 15 use the same framing and return conventions as 17. */
     int32_t (__cdecl *encode_enter)(uint32_t, const RpcnProtoEnter*, uint8_t*, uint32_t);
     int32_t (__cdecl *decode_enter)(uint32_t, const uint8_t*, uint32_t, RpcnProtoEnterSink, void*);
-    /* Leave, external list/update, internal read/update. Status-only replies
+    /* Command 16 and commands 18-24. Status-only replies
        and the little-endian leave result stay in C. */
     int32_t (__cdecl *encode_room)(uint32_t, const RpcnProtoRoomRequest*, uint8_t*, uint32_t);
     int32_t (__cdecl *decode_external)(const uint8_t*, uint32_t, RpcnProtoRoomSink, void*);
     int32_t (__cdecl *decode_internal)(const uint8_t*, uint32_t, RpcnProtoEnterSink, void*);
+    int32_t (__cdecl *decode_members)(uint32_t, const uint8_t*, uint32_t, RpcnProtoMemberSink, void*);
+    int32_t (__cdecl *decode_notice)(uint32_t, uint64_t, const uint8_t*, uint32_t, RpcnProtoNoticeSink, void*);
 } RpcnProtoApi;
 
 typedef const RpcnProtoApi* (__cdecl *RpcnProtoGetApi)(uint32_t abi_version);

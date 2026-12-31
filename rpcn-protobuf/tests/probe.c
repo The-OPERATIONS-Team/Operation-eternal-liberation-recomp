@@ -39,5 +39,10 @@ int main(int argc, char** argv)
     if (api->encode_enter(RPCN_PROTO_JOIN, &enter, buf, sizeof(buf)) != 4 ||
         buf[0] != 8 || buf[1] != 1 || buf[2] != 50 || buf[3] != 0) return 13;
     if (api->encode_enter(999, &enter, buf, sizeof(buf)) != -1) return 14;
+    RpcnProtoRoomRequest member = {0};
+    member.room = 1;
+    if (api->encode_room(RPCN_PROTO_GET_MEMBER, &member, buf, sizeof(buf)) != 4 ||
+        buf[0] != 8 || buf[1] != 1 || buf[2] != 18 || buf[3] != 0) return 15;
+    if (api->decode_notice(2, 1, notice_destroy, sizeof(notice_destroy), NULL, NULL)) return 16;
     return 0;
 }

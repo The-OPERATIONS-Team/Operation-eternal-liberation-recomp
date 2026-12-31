@@ -14,7 +14,7 @@
 CHECK_LAYOUT(sizeof(RpcnProtoEndpoint) == 6, "endpoint size");
 CHECK_LAYOUT(offsetof(RpcnProtoEndpoint, ip) == 0, "ip offset");
 CHECK_LAYOUT(offsetof(RpcnProtoEndpoint, port) == 4, "port offset");
-CHECK_LAYOUT(sizeof(RpcnProtoApi) == 80, "x64 table size");
+CHECK_LAYOUT(sizeof(RpcnProtoApi) == 96, "x64 table size");
 CHECK_LAYOUT(offsetof(RpcnProtoApi, abi_version) == 0, "version offset");
 CHECK_LAYOUT(offsetof(RpcnProtoApi, struct_size) == 4, "size offset");
 CHECK_LAYOUT(offsetof(RpcnProtoApi, decode_endpoint) == 8, "decoder offset");
@@ -33,6 +33,9 @@ CHECK_LAYOUT(offsetof(RpcnProtoApi, encode_room) == 56, "room encoder offset");
 CHECK_LAYOUT(offsetof(RpcnProtoApi, decode_external) == 64, "external decoder offset");
 CHECK_LAYOUT(offsetof(RpcnProtoApi, decode_internal) == 72, "internal decoder offset");
 CHECK_LAYOUT(offsetof(RpcnProtoRoomRequest, rooms) == 64, "room IDs offset");
+CHECK_LAYOUT(offsetof(RpcnProtoApi, decode_members) == 80, "member decoder offset");
+CHECK_LAYOUT(offsetof(RpcnProtoApi, decode_notice) == 88, "notification decoder offset");
+CHECK_LAYOUT(sizeof(RpcnProtoNotice) == 48, "notification size");
 #undef CHECK_LAYOUT
 
 /* Test-only round trip of known SetUserInfo fields. -1 invalid, otherwise

@@ -281,7 +281,7 @@ fn main() {
             attr_id: ids,
         },
     );
-    emit("internal_response", snapshot);
+    emit("internal_response", snapshot.clone());
     emit(
         "set_external_request",
         SetRoomDataExternalRequest {
@@ -307,6 +307,96 @@ fn main() {
             }],
             password_slot_mask: vec![0],
             owner_privilege_rank: vec![Uint16 { value: 17 }],
+        },
+    );
+    let member = snapshot.member_list[0].clone();
+    let data = BinAttr {
+        id: wrap(0x59),
+        data: vec![1, 0, 3],
+    };
+    emit(
+        "get_member_request",
+        GetRoomMemberDataInternalRequest {
+            room_id,
+            member_id: wrap(17),
+            attr_id: vec![Uint16 { value: 0x59 }],
+        },
+    );
+    emit(
+        "set_member_request",
+        SetRoomMemberDataInternalRequest {
+            room_id,
+            member_id: wrap(0),
+            team_id: team,
+            room_member_bin_attr_internal: vec![data],
+        },
+    );
+    emit(
+        "set_user_request",
+        SetUserInfo {
+            server_id: wrap(3),
+            user_bin_attr: vec![BinAttr {
+                id: wrap(0x5f),
+                data: vec![1, 0, 3],
+            }],
+        },
+    );
+    emit("member_response", member.clone());
+    emit(
+        "external_members_response",
+        GetRoomMemberDataExternalListResponse {
+            members: snapshot
+                .member_list
+                .iter()
+                .map(|m| RoomMemberDataExternal {
+                    user_info: m.user_info.clone(),
+                    join_date: m.join_date,
+                    role: Some(Uint8 { value: 1 }),
+                })
+                .collect(),
+        },
+    );
+    let opt_data = Some(PresenceOptionData {
+        data: vec![1, 0, 3],
+        len: 3,
+    });
+    let change = RoomMemberUpdateInfo {
+        room_member_data_internal: Some(member.clone()),
+        event_cause: Some(Uint8 { value: 2 }),
+        opt_data: opt_data.clone(),
+    };
+    emit(
+        "notice_join",
+        NotificationUserJoinedRoom {
+            room_id,
+            update_info: Some(change.clone()),
+            signaling: Some(SignalingAddr {
+                ip: vec![127, 0, 0, 2],
+                port: wrap(3658),
+            }),
+        },
+    );
+    emit("notice_leave", change);
+    emit(
+        "notice_destroy",
+        RoomUpdateInfo {
+            event_cause: Some(Uint8 { value: 3 }),
+            error_code: -12,
+            opt_data,
+        },
+    );
+    emit(
+        "notice_room",
+        RoomDataInternalUpdateInfo {
+            new_room_data_internal: Some(snapshot),
+            ..Default::default()
+        },
+    );
+    emit(
+        "notice_member",
+        RoomMemberDataInternalUpdateInfo {
+            new_room_member_data_internal: Some(member),
+            ..Default::default()
         },
     );
 }

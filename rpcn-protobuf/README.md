@@ -1,13 +1,14 @@
 # RPCN 34 Protobuf DLL
 
-This optional Windows x64 module belongs to ACI-CN-Recomp. Stage 05C loads
-ABI 5 before the RPCN worker starts. The DLL handles command 27 replies,
-notification 12 and the Protobuf messages for Matching2 commands 14–21.
-C handles framing, the leave result, status-only replies, remaining Matching2
-messages and TUS. Deploy game.exe and rpcn-protobuf.dll together. No
-configuration changes are needed.
+This optional Windows x64 module belongs to ACI-CN-Recomp. Stage 05D loads
+ABI 6 before the RPCN worker starts. The DLL handles command 27 replies,
+notification 12, the Protobuf messages for Matching2 commands 14–24,
+the command 62 reply, and room notifications 0–4. C handles framing,
+fixed-format fields, the leave result, status-only replies and TUS.
+Deploy game.exe and rpcn-protobuf.dll together. No configuration changes
+are needed.
 
-If the DLL is absent or incompatible (including ABI 1–4), the existing C
+If the DLL is absent or incompatible (including ABI 1–5), the existing C
 codecs remain active for the process lifetime. A rejected message does not
 trigger a second decode or network request.
 
@@ -112,3 +113,16 @@ publish a new P2P session.
 Before inviting the second client, the disposable host writes and reads
 binary attributes 0x55 and 0x57 and verifies the server's 0x1106 change
 notification. Both clients check the 64-bit room ID on leave.
+
+
+## Members and room notifications
+
+Stage 05D tests commands 22–24 and 62. The disposable host updates its
+member attribute from 110 to 111 before the guest enters. The probe checks
+the update callback, internal and external member reads, and the guest's
+cached copy. SetUserInfo uses synthetic bytes in the disposable session.
+
+The differential probe injects framed prost samples for all five room
+notifications into the game dispatcher. It checks event bytes, relocation
+offsets, membership and room state. A destruction event is tested this way
+because the local server transfers ownership while other members remain.

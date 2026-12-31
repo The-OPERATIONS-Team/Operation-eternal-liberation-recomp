@@ -90,6 +90,32 @@ static void check_room_data(uint64_t room)
     puts("room attribute round trips passed");
 }
 
+static void check_member_data(uint64_t room, uint16_t id)
+{
+    memset(guest+0x200,0,112);
+    PPU_STD(guest,0x200,room);
+    // Member ID zero selects the caller. Both ID and team require wrappers.
+    PPU_STW(guest,0x218,0x490);
+    PPU_STW(guest,0x21c,1);
+    PPU_STW(guest,0x4a0,111);
+    request("SetRoomMemberDataInternal"); event(0x10b);
+    assert(event(0x1107).room==room);
+    unsigned member = PPU_LW(guest,0x1000);
+    assert(PPU_LH(guest,member+56)==id);
+    PPU_STH(guest,0x208,id);
+    PPU_STW(guest,0x210,0x490);
+    PPU_STW(guest,0x214,1);
+    request("GetRoomMemberDataInternal"); event(0x10c);
+    member = PPU_LW(guest,0x1000);
+    assert(PPU_LH(guest,member+56)==id);
+    unsigned attr = PPU_LW(guest,member+72);
+    assert(attr && PPU_LH(guest,attr+8)==0x59 && PPU_LW(guest,attr+16)==4);
+    assert(PPU_LW(guest,PPU_LW(guest,attr+12))==111);
+    request("GetRoomMemberDataExternalList"); event(3);
+    assert(PPU_LW(guest,0x1004)==1 && guest[PPU_LW(guest,0x1000)+4]);
+    puts("member update and internal/external reads passed");
+}
+
 static int net(const char* name, unsigned a, unsigned b, unsigned c, unsigned d, unsigned e, unsigned f)
 {
     PPUContext ctx = {0};
@@ -287,6 +313,13 @@ int main(int argc, char** argv)
     request("GetWorldInfoList"); event(2);
     unsigned world=PPU_LW(guest,PPU_LW(guest,0x1000));
     assert(world == 65537);
+    PPU_STW(guest,0x204,0x600);
+    PPU_STW(guest,0x208,1);
+    PPU_STH(guest,0x600,0x5f);
+    PPU_STW(guest,0x604,0x640);
+    PPU_STW(guest,0x608,4);
+    PPU_STW(guest,0x640,0x12340056);
+    request("SetUserInfo"); event(7);
     if (restart) {
         memset(guest+0x200,0,112);
         PPU_STW(guest,0x200,3);
@@ -317,7 +350,7 @@ int main(int argc, char** argv)
     if (!strcmp(argv[1],"host")) {
         PPU_STW(guest,0x25c,0x490);
         PPU_STW(guest,0x260,1);
-        PPU_STW(guest,0x4a0,111);
+        PPU_STW(guest,0x4a0,110);
         PPU_STW(guest,0x200,world);
         PPU_STW(guest,0x210,4);
         PPU_STW(guest,0x220,0x400);
@@ -337,7 +370,9 @@ int main(int argc, char** argv)
         room=PPU_LD(guest,internal+16);
         assert(room && PPU_LW(guest,internal+40)==1 && PPU_LW(guest,internal+44));
         assert(PPU_LW(guest,internal+44)==PPU_LW(guest,internal+48));
+        uint16_t owner_id = PPU_LH(guest,PPU_LW(guest,internal+48)+56);
         check_room_data(room);
+        check_member_data(room,owner_id);
         printf("host ready %llu\n",(unsigned long long)room);
         search_exchange(1);
         assert(event(0x1101).room==room);
