@@ -26,9 +26,6 @@ void compare_tus(void)
     assert(api->encode_tus(SET_DATA,&r,packet,sizeof(packet)) < 0);
 
     Transaction tx = {.command=GET_DATA, .out=8, .capacity=1, .data_out=512};
-    Status original = {0};
-    Bytes payload = {0};
-    assert(decode_data((Bytes){tus_get,sizeof(tus_get)},&original,&payload));
     memset(packet,0,5);
     packet[1] = sizeof(tus_get);
     memcpy(packet+5,tus_get,sizeof(tus_get));
@@ -44,8 +41,8 @@ void compare_tus(void)
     tx.capacity = 8;
     tx.data_out++;
     assert(copy_read_data(&tx,guest) == 3);
-    assert(PPU_LD(guest,48) == original.timestamp && payload.size == 4);
-    assert(!memcmp(guest+512,payload.data,4) && !memcmp(guest+112,info,2));
+    assert(PPU_LD(guest,48) == 123 && tx.read_size == 4);
+    assert(!memcmp(guest+512,data,4) && !memcmp(guest+112,info,2));
     assert(!strcmp((char*)guest+8,"User1") && !strcmp((char*)guest+56,"User1"));
     release_reply(&tx);
     assert(!tx.read_storage && !tx.read_remaining.data);

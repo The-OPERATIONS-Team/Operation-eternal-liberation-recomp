@@ -4,7 +4,7 @@
 #include <stdlib.h>
 #include "game_matching.h"
 #include "game_p2p.h"
-#include "matching_proto.h"
+#include <string.h>
 #include "rpcn.h"
 #include "rpcn_proto.h"
 #include "settings.h"
@@ -229,21 +229,10 @@ static uint32_t array(EventData* data, uint32_t ptr, uint32_t count_at,
     return offset;
 }
 
-static unsigned collect(PbView view, unsigned id, PbView* items, unsigned capacity)
-{
-    unsigned count = 0;
-    while (view.size) {
-        PbField field;
-        if (!pb_field(&view, &field)) return capacity + 1;
-        if (field.id == id && field.wire == 2) {
-            if (count == capacity) return capacity + 1;
-            items[count++] = field.bytes;
-        }
-    }
-    return count;
-}
+typedef struct { const uint8_t* data; size_t size; } ByteView;
+typedef struct { uint8_t* data; size_t size, capacity; } PacketBuffer;
 
-static void copy_bytes(EventData* data, uint32_t field, PbView bytes, uint32_t limit)
+static void copy_bytes(EventData* data, uint32_t field, ByteView bytes, uint32_t limit)
 {
     if (!bytes.size || data->error) return;
     if (bytes.size > limit) {
@@ -255,7 +244,7 @@ static void copy_bytes(EventData* data, uint32_t field, PbView bytes, uint32_t l
     if (!data->error) memcpy(data->bytes + at, bytes.data, bytes.size);
 }
 
-static void copy_string(EventData* data, uint32_t field, PbView str, uint32_t capacity)
+static void copy_string(EventData* data, uint32_t field, ByteView str, uint32_t capacity)
 {
     if (!str.size || data->error) return;
     uint32_t at = allocate(data, capacity, 4);
@@ -266,172 +255,9 @@ static void copy_string(EventData* data, uint32_t field, PbView str, uint32_t ca
     }
 }
 
-static int user(EventData* data, uint32_t at, PbView msg)
+static ByteView proto_view(RpcnProtoBytes bytes)
 {
-    PbField fields[4];
-    if (!pb_record(msg, fields, 4) || !fields[1].bytes.size ||
-        fields[1].bytes.size >= RPCN_NPID_SIZE || data->error) return 0;
-    memcpy(data->bytes + at, fields[1].bytes.data, fields[1].bytes.size);
-    copy_string(data, at + 36, fields[2].bytes, 52);
-    copy_string(data, at + 40, fields[3].bytes, 128);
-    return !data->error;
-}
-
-enum AttrKind { INTEGER, BINARY, ROOM_BINARY, MEMBER_BINARY };
-
-static int attrs(EventData* data, uint32_t field, PbView msg, unsigned id, enum AttrKind kind)
-{
-    PbView items[MAX_ITEMS];
-    unsigned count = collect(msg, id, items, MAX_ITEMS);
-    if (count > MAX_ITEMS) return 0;
-    uint32_t stride = kind == INTEGER ? 8 : kind == BINARY ? 12 : 24;
-    uint32_t at = array(data, field, field + 4, count, stride, stride == 24 ? 8 : 4);
-    for (unsigned i = 0; i < count && !data->error; i++, at += stride) {
-        PbField f[4], inner[3];
-        if (!pb_record(items[i], f, 4)) return 0;
-        uint32_t entry = at;
-        PbField* values = f;
-        if (kind == ROOM_BINARY || kind == MEMBER_BINARY) {
-            PPU_STD(data->bytes, at, f[1].number);
-            if (kind == ROOM_BINARY) {
-                PPU_STH(data->bytes, at + 8, (uint16_t)pb_unwrap(f[2]));
-                entry += 12;
-            } else entry += 8;
-            if (!pb_record(f[kind == ROOM_BINARY ? 3 : 2].bytes, inner, 3)) return 0;
-            values = inner;
-        }
-        PPU_STH(data->bytes, entry, (uint16_t)pb_unwrap(values[1]));
-        if (kind == INTEGER) PPU_STW(data->bytes, entry + 4, (uint32_t)values[2].number);
-        else {
-            PPU_STW(data->bytes, entry + 8, (uint32_t)values[2].bytes.size);
-            copy_bytes(data, entry + 4, values[2].bytes, 1024);
-        }
-    }
-    return !data->error;
-}
-
-static int group(EventData* data, uint32_t at, PbView msg)
-{
-    PbField f[6];
-    if (data->error || !pb_record(msg, f, 6) || f[3].bytes.size > 8) return 0;
-    data->bytes[at] = (uint8_t)pb_unwrap(f[1]);
-    data->bytes[at + 1] = !!f[2].number;
-    data->bytes[at + 2] = f[3].bytes.size != 0;
-    if (f[3].bytes.size) memcpy(data->bytes + at + 4, f[3].bytes.data, f[3].bytes.size);
-    PPU_STW(data->bytes, at + 12, (uint32_t)f[4].number);
-    PPU_STW(data->bytes, at + 16, (uint32_t)f[5].number);
-    return 1;
-}
-
-static int groups(EventData* data, uint32_t field, PbView msg, unsigned id)
-{
-    PbView items[MAX_ITEMS];
-    unsigned count = collect(msg, id, items, MAX_ITEMS);
-    if (count > MAX_ITEMS) return 0;
-    uint32_t at = array(data, field, field + 4, count, 20, 4);
-    for (unsigned i = 0; i < count; i++)
-        if (!group(data, at + 20 * i, items[i])) return 0;
-    return !data->error;
-}
-
-static int member(EventData* data, uint32_t at, PbView msg, int internal)
-{
-    PbField f[9];
-    if (data->error || !pb_record(msg, f, 9) || !user(data, at + 4, f[1].bytes)) return 0;
-    PPU_STD(data->bytes, at + 48, f[2].number);
-    if (!internal) {
-        data->bytes[at + 56] = (uint8_t)pb_unwrap(f[3]);
-        return 1;
-    }
-    PPU_STH(data->bytes, at + 56, (uint16_t)f[3].number);
-    data->bytes[at + 58] = (uint8_t)pb_unwrap(f[4]);
-    if (f[5].bytes.size) {
-        uint32_t at_group = allocate(data, 20, 4);
-        point(data, at + 60, at_group);
-        if (!group(data, at_group, f[5].bytes)) return 0;
-    }
-    data->bytes[at + 64] = (uint8_t)pb_unwrap(f[6]);
-    PPU_STW(data->bytes, at + 68, (uint32_t)f[7].number);
-    return attrs(data, at + 72, msg, 8, MEMBER_BINARY);
-}
-
-static int internal_room(EventData* data, uint32_t at, PbView msg)
-{
-    PbField f[12];
-    PbView members[MAX_ITEMS];
-    unsigned count = collect(msg, 7, members, MAX_ITEMS);
-    if (data->error || count > MAX_ITEMS || !pb_record(msg, f, 12) || !f[4].number) return 0;
-    PPU_STH(data->bytes, at, (uint16_t)pb_unwrap(f[1]));
-    PPU_STW(data->bytes, at + 4, (uint32_t)f[2].number);
-    PPU_STD(data->bytes, at + 8, f[3].number);
-    PPU_STD(data->bytes, at + 16, f[4].number);
-    PPU_STD(data->bytes, at + 24, f[5].number);
-    PPU_STW(data->bytes, at + 32, (uint32_t)f[6].number);
-    uint32_t cur = array(data, at + 36, at + 40, count, 80, 8);
-    uint64_t owner = pb_unwrap(f[8]);
-    for (unsigned i = 0; i < count; i++, cur += 80) {
-        if (!member(data, cur, members[i], 1)) return 0;
-        if (i + 1 < count) point(data, cur, cur + 80);
-        if (!_stricmp((const char*)data->bytes + cur + 4, context.npid))
-            point(data, at + 44, cur);
-        if (PPU_LH(data->bytes, cur + 56) == owner) point(data, at + 48, cur);
-    }
-    if (data->error) return 0;
-    PPU_STW(data->bytes, at + 60, (uint32_t)f[10].number);
-    return groups(data, at + 52, msg, 9) && attrs(data, at + 64, msg, 11, ROOM_BINARY);
-}
-
-static int external_room(EventData* data, uint32_t at, PbView msg)
-{
-    PbField f[18];
-    if (data->error || !pb_record(msg, f, 18) || !f[6].number) return 0;
-    static const unsigned short_fields[][2] =
-        {{4,1},{12,3},{14,4},{32,7},{34,8},{36,9},{38,10}};
-    for (unsigned i = 0; i < ARRAYSIZE(short_fields); i++)
-        PPU_STH(data->bytes, at + short_fields[i][0], (uint16_t)pb_unwrap(f[short_fields[i][1]]));
-    PPU_STW(data->bytes, at + 8, (uint32_t)f[2].number);
-    PPU_STD(data->bytes, at + 16, f[5].number);
-    PPU_STD(data->bytes, at + 24, f[6].number);
-    PPU_STD(data->bytes, at + 40, f[11].number);
-    PPU_STW(data->bytes, at + 60, (uint32_t)f[14].number);
-    if (f[12].bytes.size) {
-        uint32_t owner = allocate(data, 44, 4);
-        point(data, at + 48, owner);
-        if (!user(data, owner, f[12].bytes)) return 0;
-    }
-    return groups(data, at + 52, msg, 13) &&
-           attrs(data, at + 64, msg, 15, INTEGER) &&
-           attrs(data, at + 72, msg, 16, BINARY) &&
-           attrs(data, at + 80, msg, 17, BINARY);
-}
-
-static int list_reply(EventData* data, unsigned command, PbView view)
-{
-    int search = command == SEARCH_ROOM, members = command == EXTERNAL_MEMBERS;
-    PbView records[MAX_ITEMS];
-    unsigned count = collect(view, search ? 3 : 1, records, MAX_ITEMS);
-    if (count > MAX_ITEMS) return 0;
-    allocate(data, search ? 16 : 8, 4);
-    if (data->error) return 0;
-    if (search) {
-        PbField f[4];
-        if (!pb_record(view, f, 4)) return 0;
-        PPU_STW(data->bytes, 0, (uint32_t)f[1].number);
-        PPU_STW(data->bytes, 4, (uint32_t)f[2].number);
-    }
-    uint32_t stride = members ? 64 : 88;
-    uint32_t at = array(data, search ? 12 : 0, search ? 8 : 4, count, stride, 8);
-    for (unsigned i = 0; i < count; i++, at += stride) {
-        if (members ? !member(data, at, records[i], 0) : !external_room(data, at, records[i]))
-            return 0;
-        if (i + 1 < count) point(data, at, at + stride);
-    }
-    return !data->error;
-}
-
-static PbView proto_view(RpcnProtoBytes bytes)
-{
-    return (PbView){bytes.data, bytes.size};
+    return (ByteView){bytes.data, bytes.size};
 }
 
 static int store_group(EventData* data, uint32_t at, const RpcnProtoGroup* group)
@@ -699,34 +525,6 @@ static uint32_t rpcn_error(unsigned code)
     }
 }
 
-static void connect_member(uint8_t* bytes, uint32_t at, PbView address)
-{
-    PbField f[3];
-    if (!pb_record(address, f, 3) || f[1].bytes.size != 4) return;
-    uint64_t port = pb_unwrap(f[2]);
-    if (port && port <= UINT16_MAX)
-        p2p_join(PPU_LH(bytes, at + 56), (char*)bytes + at + 4, f[1].bytes.data, (uint16_t)port);
-}
-
-static void room_peers(uint8_t* bytes, uint32_t at, PbView reply)
-{
-    PbView records[MAX_ITEMS];
-    unsigned count = collect(reply, 2, records, MAX_ITEMS);
-    uint32_t first = PPU_LW(bytes, at + 36), members = PPU_LW(bytes, at + 40);
-    p2p_reset();
-    cache_room(bytes, at);
-    if (count > MAX_ITEMS) return;
-    for (unsigned i = 0; i < count; i++) {
-        PbField f[3];
-        if (!pb_record(records[i], f, 3)) continue;
-        uint64_t id = pb_unwrap(f[1]);
-        for (unsigned j = 0; j < members; j++) {
-            uint32_t cur = first + j * 80;
-            if (PPU_LH(bytes, cur + 56) == id) connect_member(bytes, cur, f[2].bytes);
-        }
-    }
-}
-
 static uint32_t decode_reply(Request* request, const uint8_t* reply, size_t size)
 {
     unsigned command = request->command;
@@ -767,49 +565,25 @@ static uint32_t decode_reply(Request* request, const uint8_t* reply, size_t size
         return 0;
     }
     if (size < 5 || read_le(reply + 1, 4) != size - 5) return SERVER_FAILURE;
-    PbView msg = {reply + 5, size - 5};
-    if (command == GET_MEMBER || command == EXTERNAL_MEMBERS) {
-        const RpcnProtoApi* api = rpcn_proto_load();
-        if (api) {
-            if (msg.size > RPCN_MATCH_REPLY_MAX) return SERVER_FAILURE;
-            return api->decode_members(command, msg.data, (uint32_t)msg.size,
-                command == GET_MEMBER ? member_result : external_members, data) ? 0 : SERVER_FAILURE;
-        }
+    const RpcnProtoApi* api = rpcn_proto_load();
+    if (!api || size - 5 > RPCN_MATCH_REPLY_MAX) return SERVER_FAILURE;
+    const uint8_t* msg = reply + 5;
+    uint32_t n = (uint32_t)(size - 5);
+    int ok;
+    switch (command) {
+    case GET_MEMBER: case EXTERNAL_MEMBERS:
+        ok = api->decode_members(command, msg, n,
+            command == GET_MEMBER ? member_result : external_members, data);
+        break;
+    case GET_INTERNAL: ok = api->decode_internal(msg, n, internal_results, data); break;
+    case EXTERNAL_LIST: ok = api->decode_external(msg, n, external_results, data); break;
+    case SEARCH_ROOM: ok = api->decode_search(msg, n, search_results, data); break;
+    case CREATE_ROOM: case JOIN_ROOM:
+        ok = api->decode_enter(command, msg, n, enter_results, data);
+        break;
+    default: return SERVER_FAILURE;
     }
-    if (command == SEARCH_ROOM || command == GET_INTERNAL || command == EXTERNAL_LIST) {
-        const RpcnProtoApi* api = rpcn_proto_load();
-        if (api) {
-            if (msg.size > RPCN_MATCH_REPLY_MAX) return SERVER_FAILURE;
-            if (command == GET_INTERNAL)
-                return api->decode_internal(msg.data, (uint32_t)msg.size, internal_results, data)
-                    ? 0 : SERVER_FAILURE;
-            if (command == EXTERNAL_LIST)
-                return api->decode_external(msg.data, (uint32_t)msg.size, external_results, data)
-                    ? 0 : SERVER_FAILURE;
-            return api->decode_search(msg.data, (uint32_t)msg.size, search_results, data)
-                ? 0 : SERVER_FAILURE;
-        }
-    }
-    if (command == SEARCH_ROOM || command == EXTERNAL_LIST || command == EXTERNAL_MEMBERS)
-        return list_reply(data, command, msg) ? 0 : SERVER_FAILURE;
-    if (command == CREATE_ROOM || command == JOIN_ROOM) {
-        const RpcnProtoApi* api = rpcn_proto_load();
-        if (api) {
-            if (msg.size > RPCN_MATCH_REPLY_MAX) return SERVER_FAILURE;
-            return api->decode_enter(command, msg.data, (uint32_t)msg.size, enter_results, data)
-                ? 0 : SERVER_FAILURE;
-        }
-        PbField response[2];
-        if (!pb_record(msg, response, 2)) return SERVER_FAILURE;
-        msg = response[1].bytes;
-    }
-    allocate(data, 4, 4);
-    uint32_t at = allocate(data, command == GET_MEMBER ? 80 : 72, 8);
-    point(data, 0, at);
-    int valid = command == GET_MEMBER ? member(data, at, msg, 1) : internal_room(data, at, msg);
-    if (valid && !data->error && (command == JOIN_ROOM || command == CREATE_ROOM))
-        room_peers(data->bytes, at, command == JOIN_ROOM ? (PbView){reply + 5, size - 5} : (PbView){0});
-    return valid ? 0 : SERVER_FAILURE;
+    return ok ? 0 : SERVER_FAILURE;
 }
 
 typedef struct { uint8_t* base; uint64_t size; } Guest;
@@ -823,150 +597,9 @@ static int span(Guest g, uint32_t at, uint32_t count, uint32_t stride)
     return !count || (count <= MAX_ITEMS && range(g.size, at, count * stride));
 }
 
-static void guest_bytes(PbWriter* w, unsigned tag, Guest g, uint32_t addr, uint32_t size)
-{
-    if (!size) return;
-    if (!range(g.size, addr, size)) w->error = 1;
-    else pb_bytes(w, tag, g.base + addr, size);
-}
-
-static void write_attr(PbWriter* w, Guest g, uint32_t at, int binary)
-{
-    pb_wrapped(w, 1, half(g, at));
-    if (!binary) pb_number(w, 2, word(g, at + 4));
-    else if (word(g, at + 8) > 1024) w->error = 1;
-    else guest_bytes(w, 2, g, word(g, at + 4), word(g, at + 8));
-}
-
-/* Each guest list consists of a pointer and a 32-bit element count. */
-static void write_attrs(PbWriter* w, unsigned tag, Guest g, uint32_t pair,
-                        int binary, int filter)
-{
-    uint32_t addr = word(g, pair), count = word(g, pair + 4);
-    uint32_t stride = (binary ? 12 : 8) + (filter ? 4 : 0);
-    if (!span(g, addr, count, stride)) {
-        w->error = 1;
-        return;
-    }
-    for (uint32_t i = 0; i < count && !w->error; i++, addr += stride) {
-        uint8_t attr[1048], cond[1080];
-        PbWriter a = {attr, 0, sizeof(attr)}, f = {cond, 0, sizeof(cond)};
-        write_attr(&a, g, addr + (filter ? 4 : 0), binary);
-        if (!filter) pb_message(w, tag, &a);
-        else {
-            pb_wrapped(&f, 1, g.base[addr]);
-            pb_message(&f, 2, &a);
-            pb_message(w, tag, &f);
-        }
-    }
-}
-
-static void write_list(PbWriter* w, unsigned tag, Guest g, uint32_t pair, unsigned stride)
-{
-    uint32_t addr = word(g, pair), count = word(g, pair + 4);
-    if (!span(g, addr, count, stride)) {
-        w->error = 1;
-        return;
-    }
-    for (uint32_t i = 0; i < count && !w->error; i++, addr += stride) {
-        if (stride == 2) pb_wrapped(w, tag, half(g, addr));
-        else if (stride == 8) {
-            pb_varint(w, tag * 8);
-            pb_varint(w, quad(g, addr));
-        } else {
-            const uint8_t* id = g.base + addr;
-            const uint8_t* end = memchr(id, 0, RPCN_NPID_SIZE);
-            if (!end || end == id) w->error = 1;
-            else pb_bytes(w, tag, id, (size_t)(end - id));
-        }
-    }
-}
-
-static void optional_bytes(PbWriter* w, unsigned tag, Guest g, uint32_t pair)
-{
-    uint32_t addr = word(g, pair);
-    if (addr) guest_bytes(w, tag, g, addr, 8);
-}
-
-static void presence(PbWriter* w, unsigned tag, Guest g, uint32_t at)
-{
-    uint32_t size = word(g, at + 16);
-    if (size > 16) { w->error = 1; return; }
-    if (!size) return;
-    uint8_t option[24];
-    PbWriter p = {option, 0, sizeof(option)};
-    guest_bytes(&p, 1, g, at, size);
-    pb_number(&p, 2, size);
-    pb_message(w, tag, &p);
-}
-
-static void write_groups(PbWriter* w, Guest g, uint32_t addr, uint32_t count, int passwords)
-{
-    unsigned stride = passwords ? 3 : 16;
-    if (!span(g, addr, count, stride)) { w->error = 1; return; }
-    for (uint32_t i = 0; i < count; i++, addr += stride) {
-        uint8_t group[32];
-        PbWriter config = {group, 0, sizeof(group)};
-        if (passwords) {
-            pb_wrapped(&config, 1, g.base[addr]);
-            pb_number(&config, 2, !!g.base[addr + 1]);
-        } else {
-            pb_number(&config, 1, word(g, addr));
-            if (g.base[addr + 4]) pb_bytes(&config, 2, g.base + addr + 5, 8);
-            pb_number(&config, 3, !!g.base[addr + 13]);
-        }
-        pb_message(w, passwords ? 5 : 10, &config);
-    }
-}
-
-static void write_mask(PbWriter* w, unsigned tag, Guest g, uint32_t field, int repeated)
-{
-    uint32_t ptr = word(g, field);
-    if (!ptr) return;
-    if (!range(g.size, ptr, 8)) w->error = 1;
-    else if (repeated) {
-        pb_varint(w, tag * 8);
-        pb_varint(w, quad(g, ptr));
-    } else pb_number(w, tag, quad(g, ptr));
-}
-
-// Team Deathmatch can pass zero or a stale world ID on single-world RPCN.
-// RPCN rejects such creates and returns no search results for that scope.
 static uint32_t room_world(uint32_t world, uint64_t lobby)
 {
     return !lobby && context.sole_world ? context.sole_world : world;
-}
-
-static void write_create(PbWriter* w, Guest g, uint32_t p)
-{
-    pb_number(w, 1, room_world(word(g, p), quad(g, p + 8)));
-    pb_number(w, 2, quad(g, p + 8));
-    pb_number(w, 3, word(g, p + 16));
-    pb_number(w, 4, word(g, p + 20));
-    write_attrs(w, 5, g, p + 24, 1, 0);
-    write_attrs(w, 6, g, p + 32, 0, 0);
-    write_attrs(w, 7, g, p + 40, 1, 0);
-    write_attrs(w, 8, g, p + 48, 1, 0);
-    optional_bytes(w, 9, g, p + 56);
-    write_groups(w, g, word(g, p + 60), word(g, p + 64), 0);
-    write_mask(w, 11, g, p + 68, 0);
-    write_list(w, 12, g, p + 72, 36);
-    write_list(w, 13, g, p + 80, 36);
-    optional_bytes(w, 14, g, p + 88);
-    write_attrs(w, 15, g, p + 92, 1, 0);
-    pb_wrapped(w, 16, g.base[p + 100]);
-    uint32_t opt = word(g, p + 104);
-    // RPCN omits endpoints without a topology. Default to mesh only when
-    // the game registered for signaling and omitted its options.
-    if (opt || context.signal_callback) {
-        if (opt && !range(g.size, opt, 8)) { w->error = 1; return; }
-        uint8_t bytes[24];
-        PbWriter sig = {bytes, 0, sizeof(bytes)};
-        pb_wrapped(&sig, 1, opt ? g.base[opt] : 1);
-        pb_wrapped(&sig, 2, opt ? g.base[opt + 1] : 0);
-        pb_wrapped(&sig, 3, opt ? half(g, opt + 2) : 0);
-        pb_message(w, 17, &sig);
-    }
 }
 
 static int read_guest_bins(Guest g, uint32_t pair, RpcnProtoBins* out)
@@ -1006,7 +639,7 @@ static int enter_eight(Guest g, uint32_t field, RpcnProtoBytes* out)
     return 1;
 }
 
-static int encode_enter_request(const RpcnProtoApi* api, unsigned command, PbWriter* w, Guest g, uint32_t p)
+static int encode_enter_request(const RpcnProtoApi* api, unsigned command, PacketBuffer* w, Guest g, uint32_t p)
 {
     RpcnProtoEnter r = {0};
     if (command == CREATE_ROOM) {
@@ -1057,7 +690,7 @@ static int encode_enter_request(const RpcnProtoApi* api, unsigned command, PbWri
     return 1;
 }
 
-static int encode_room_request(const RpcnProtoApi* api, unsigned command, PbWriter* w, Guest g, uint32_t p)
+static int encode_room_request(const RpcnProtoApi* api, unsigned command, PacketBuffer* w, Guest g, uint32_t p)
 {
     RpcnProtoRoomRequest r = {0};
     uint32_t pair = 0;
@@ -1134,7 +767,7 @@ static int encode_room_request(const RpcnProtoApi* api, unsigned command, PbWrit
     return 1;
 }
 
-static int encode_search_request(const RpcnProtoApi* api, PbWriter* w, Guest g, uint32_t p)
+static int encode_search_request(const RpcnProtoApi* api, PacketBuffer* w, Guest g, uint32_t p)
 {
     RpcnProtoSearch req = {0};
     req.option = (int32_t)word(g, p);
@@ -1167,72 +800,6 @@ static int encode_search_request(const RpcnProtoApi* api, PbWriter* w, Guest g, 
     if (n < 0 || (size_t)n > w->capacity) return 0;
     w->size = (size_t)n;
     return 1;
-}
-
-static void write_request(PbWriter* w, unsigned command, Guest g, uint32_t p)
-{
-    switch (command) {
-    case CREATE_ROOM: write_create(w, g, p); break;
-    case SEARCH_ROOM:
-        pb_number(w, 1, (uint64_t)(int64_t)(int32_t)word(g, p));
-        pb_number(w, 2, room_world(word(g, p + 4), quad(g, p + 8)));
-        pb_number(w, 3, quad(g, p + 8));
-        for (unsigned i = 0; i < 4; i++) pb_number(w, 4 + i, word(g, p + 16 + i * 4));
-        write_attrs(w, 8, g, p + 32, 0, 1);
-        write_attrs(w, 9, g, p + 40, 1, 1);
-        write_list(w, 10, g, p + 48, 2);
-        break;
-    case JOIN_ROOM:
-        pb_number(w, 1, quad(g, p));
-        optional_bytes(w, 2, g, p + 8);
-        optional_bytes(w, 3, g, p + 12);
-        write_attrs(w, 4, g, p + 16, 1, 0);
-        presence(w, 5, g, p + 24);
-        pb_wrapped(w, 6, g.base[p + 44]);
-        break;
-    case LEAVE_ROOM:
-        pb_number(w, 1, quad(g, p));
-        presence(w, 2, g, p + 8);
-        break;
-    case EXTERNAL_LIST:
-        write_list(w, 1, g, p, 8);
-        write_list(w, 2, g, p + 8, 2);
-        break;
-    case SET_USER:
-        pb_wrapped(w, 1, half(g, p));
-        write_attrs(w, 2, g, p + 4, 1, 0);
-        break;
-    case SET_EXTERNAL:
-        pb_number(w, 1, quad(g, p));
-        write_attrs(w, 2, g, p + 8, 0, 0);
-        write_attrs(w, 3, g, p + 16, 1, 0);
-        write_attrs(w, 4, g, p + 24, 1, 0);
-        break;
-    case GET_INTERNAL:
-        pb_number(w, 1, quad(g, p));
-        write_list(w, 2, g, p + 8, 2);
-        break;
-    case SET_INTERNAL:
-        pb_number(w, 1, quad(g, p));
-        pb_number(w, 2, word(g, p + 8));
-        pb_number(w, 3, word(g, p + 12));
-        write_attrs(w, 4, g, p + 16, 1, 0);
-        write_groups(w, g, word(g, p + 24), word(g, p + 28), 1);
-        write_mask(w, 6, g, p + 32, 1);
-        write_list(w, 7, g, p + 36, 2);
-        break;
-    case GET_MEMBER:
-        pb_number(w, 1, quad(g, p));
-        pb_wrapped(w, 2, half(g, p + 8));
-        write_list(w, 3, g, p + 16, 2);
-        break;
-    case SET_MEMBER:
-        pb_number(w, 1, quad(g, p));
-        pb_wrapped(w, 2, half(g, p + 8));
-        pb_wrapped(w, 3, g.base[p + 10]);
-        write_attrs(w, 4, g, p + 24, 1, 0);
-        break;
-    }
 }
 
 typedef struct { const char* name; unsigned command, event, size; } Operation;
@@ -1284,16 +851,15 @@ static uint32_t submit(const Operation* op, Guest g, uint32_t p, uint32_t opt, u
         write_le(packet + bytes, quad(g, p), 8);
         bytes += 8;
     } else {
-        PbWriter w = {packet + 16, 0, sizeof(packet) - 16};
+        PacketBuffer w = {packet + 16, 0, sizeof(packet) - 16};
         const int enter = command == CREATE_ROOM || command == JOIN_ROOM;
-        const RpcnProtoApi* api = command >= CREATE_ROOM && command <= SET_USER ? rpcn_proto_load() : NULL;
-        if (!api) write_request(&w, command, g, p);
-        else if (enter) {
+        const RpcnProtoApi* api = rpcn_proto_load();
+        if (!api) return SERVER_FAILURE;
+        if (enter) {
             if (!encode_enter_request(api, command, &w, g, p)) return INVALID;
         } else if (command == SEARCH_ROOM) {
             if (!encode_search_request(api, &w, g, p)) return INVALID;
         } else if (!encode_room_request(api, command, &w, g, p)) return INVALID;
-        if (w.error) return INVALID;
         write_le(packet + 12, w.size, 4);
         bytes = 16 + w.size;
     }
@@ -1503,46 +1069,6 @@ int game_matching_hle(const char* name, PPUContext* ctx, uint8_t* base, uint64_t
     return 1;
 }
 
-static int legacy_notice(EventData* data, unsigned type, PbView msg, PbView* address)
-{
-    PbField f[6];
-    if (!pb_record(msg, f, 6)) return 0;
-    if (type == 0 && f[1].number != context.room) return 0;
-    *address = f[3].bytes;
-    if (type == 0) {
-        msg = f[2].bytes;
-        if (!pb_record(msg, f, 6)) return 0;
-    }
-    int success = 1;
-    if (type == 2) {
-        allocate(data, 28, 4);
-        data->bytes[0] = (uint8_t)pb_unwrap(f[1]);
-        PPU_STW(data->bytes, 4, (uint32_t)f[2].number);
-    } else if (type <= 1) {
-        allocate(data, 28, 4);
-        uint32_t at = allocate(data, 80, 8);
-        point(data, 0, at);
-        success = member(data, at, f[1].bytes, 1);
-        data->bytes[4] = (uint8_t)pb_unwrap(f[2]);
-    } else {
-        allocate(data, type == 3 ? 36 : 24, 4);
-        uint32_t at = allocate(data, type == 3 ? 72 : 80, 8);
-        point(data, 0, at);
-        success = type == 3 ? internal_room(data, at, f[1].bytes)
-                            : member(data, at, f[1].bytes, 1);
-    }
-    if (!success || data->error) return 0;
-    if (type <= 2 && f[3].bytes.size) {
-        PbField opt[3];
-        unsigned at = 8;
-        if (!pb_record(f[3].bytes, opt, 3) || opt[2].number > 16 ||
-            opt[1].bytes.size < opt[2].number) return 0;
-        if (opt[2].number) memcpy(data->bytes + at, opt[1].bytes.data, (size_t)opt[2].number);
-        PPU_STW(data->bytes, at + 16, (uint32_t)opt[2].number);
-    }
-    return 1;
-}
-
 static int room_notification(MatchingEvent* event)
 {
     uint8_t packet[65536];
@@ -1552,7 +1078,7 @@ static int room_notification(MatchingEvent* event)
         if (!context.room) continue;
         unsigned prefix = type == 0 ? 0 : 8;
         if (size < prefix + 4 || read_le(packet + prefix, 4) != size - prefix - 4) continue;
-        PbView msg = {packet + prefix + 4, size - prefix - 4};
+        ByteView msg = {packet + prefix + 4, size - prefix - 4};
         if (type > 4 || (prefix && read_le(packet, 8) != context.room)) continue;
         uint64_t room = context.room;
         Request* req = free_request();
@@ -1563,10 +1089,8 @@ static int room_notification(MatchingEvent* event)
         static const unsigned events[] = {0x1101, 0x1102, 0x1104, 0x1106, 0x1107};
         const RpcnProtoApi* api = rpcn_proto_load();
         NoticeTarget target = {.data=data, .type=type};
-        PbView address = {0};
-        int success = api ? api->decode_notice(type, room, msg.data, (uint32_t)msg.size,
-                                               store_notice, &target)
-                          : legacy_notice(data, type, msg, &address);
+        int success = api && api->decode_notice(type, room, msg.data, (uint32_t)msg.size,
+                                                store_notice, &target);
         if (!success || data->error) { clear_request(req); continue; }
         if (type <= 2) InterlockedExchange(&solo_sortie, 0);
         uint32_t record = PPU_LW(data->bytes, 0);
@@ -1576,8 +1100,7 @@ static int room_notification(MatchingEvent* event)
             cache_room(data->bytes, record);
         }
         if (type == 0) {
-            if (!api) connect_member(data->bytes, record, address);
-            else if (target.endpoint.port)
+            if (target.endpoint.port)
                 p2p_join(PPU_LH(data->bytes, record + 56), (char*)data->bytes + record + 4,
                          target.endpoint.ip, target.endpoint.port);
         }

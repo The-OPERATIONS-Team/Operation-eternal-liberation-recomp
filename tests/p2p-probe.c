@@ -286,6 +286,10 @@ int main(int argc, char** argv)
     const int private_room = argc == 3 && !strcmp(argv[2], "password");
     setvbuf(stdout,NULL,_IONBF,0);
     rpcn_start();
+    if (!strcmp(argv[1],"offline")) {
+        assert(rpcn_status()==RPCN_DISABLED);
+        return 0;
+    }
     for (int i=0; i<500 && rpcn_status()==RPCN_CONNECTING; i++) Sleep(20);
     if (!strcmp(argv[1],"reject")) {
         assert(rpcn_status()==RPCN_FAILED);

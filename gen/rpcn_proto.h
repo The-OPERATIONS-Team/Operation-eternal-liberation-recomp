@@ -205,7 +205,7 @@ typedef struct {
 
 typedef const RpcnProtoApi* (__cdecl *RpcnProtoGetApi)(uint32_t abi_version);
 
-/* Resolve once per process. NULL selects the existing C codecs. */
+/* Resolve once per process. NULL prevents RPCN startup. Offline play requires no DLL. */
 const RpcnProtoApi* rpcn_proto_load(void);
 
 #ifdef __cplusplus

@@ -911,7 +911,13 @@ int rpcn_enabled(void)
 
 void rpcn_start(void)
 {
-    if (rpcn_enabled()) (void)rpcn_proto_load();
+    if (!rpcn_enabled()) return;
+    if (!rpcn_proto_load()) {
+        AcquireSRWLockExclusive(&session_lock);
+        status = RPCN_FAILED;
+        ReleaseSRWLockExclusive(&session_lock);
+        return;
+    }
     AcquireSRWLockExclusive(&session_lock);
     if (status == RPCN_DISABLED || status == RPCN_FAILED) {
         ticket.ready = 0;

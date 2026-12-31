@@ -3,6 +3,7 @@
 #include "game_matching.c"
 #undef rpcn_room_notification
 #include "abi.h"
+#include "matching_reference.h"
 #include "fixtures.h"
 #include <assert.h>
 
@@ -107,7 +108,8 @@ static void compare_search_request(const RpcnProtoApi* api)
     PPU_STH(mem, 202, 76);
     for (unsigned lobby = 0; lobby <= 1; ++lobby) {
         PPU_STD(mem, p+8, lobby ? UINT64_C(0x10000000a) : 0);
-        PbWriter old = {a, 0, sizeof(a)}, current = {b, 0, sizeof(b)};
+        PbWriter old = {a, 0, sizeof(a)};
+        PacketBuffer current = {b, 0, sizeof(b)};
         write_request(&old, SEARCH_ROOM, g, p);
         assert(!old.error && encode_search_request(api, &current, g, p));
         assert(current.size == old.size && !memcmp(a, b, old.size));
@@ -118,7 +120,7 @@ static void compare_search_request(const RpcnProtoApi* api)
         for (unsigned i = 0; i < sizeof(b); ++i) assert(b[i] == 0x55);
     }
     context.sole_world = 0;
-    PbWriter w = {b, 0, sizeof(b)};
+    PacketBuffer w = {b, 0, sizeof(b)};
     PPU_STW(mem, 168, 511);
     assert(!encode_search_request(api, &w, g, p));
     PPU_STW(mem, 172, 0);
@@ -236,7 +238,8 @@ static void compare_enter_request(unsigned cmd)
                 PPU_STH(mem, 402, 17);
             }
         }
-        PbWriter old = {a, 0, sizeof(a)}, current = {b, 0, sizeof(b)};
+        PbWriter old = {a, 0, sizeof(a)};
+        PacketBuffer current = {b, 0, sizeof(b)};
         write_request(&old, cmd, g, p);
         assert(!old.error && encode_enter_request(rpcn_proto_load(), cmd, &current, g, p));
         assert(current.size == old.size && !memcmp(a, b, old.size));
@@ -247,7 +250,7 @@ static void compare_enter_request(unsigned cmd)
         current.capacity = old.size - 1;
         assert(!encode_enter_request(rpcn_proto_load(), cmd, &current, g, p));
     }
-    PbWriter w = {b, 0, sizeof(b)};
+    PacketBuffer w = {b, 0, sizeof(b)};
     PPU_STW(mem, create ? p + 104 : p + 40, create ? 1020 : 17);
     assert(!encode_enter_request(rpcn_proto_load(), cmd, &w, g, p));
     context.sole_world = context.signal_callback = 0;
@@ -373,7 +376,8 @@ static void room_request_case(unsigned cmd, const uint8_t* fixture, size_t n)
         PPU_STH(mem,240,17);
         break;
     }
-    PbWriter w = {buf,0,sizeof(buf)}, old = {legacy,0,sizeof(legacy)};
+    PacketBuffer w = {buf,0,sizeof(buf)};
+    PbWriter old = {legacy,0,sizeof(legacy)};
     assert(encode_room_request(rpcn_proto_load(),cmd,&w,guest,p));
     assert(w.size == n && !memcmp(buf,fixture,n));
     write_request(&old,cmd,guest,p);
@@ -471,7 +475,8 @@ static void member_request_case(unsigned cmd, const uint8_t* fixture, size_t n)
     PPU_STW(mem,136,3);
     mem[160]=1;
     mem[162]=3;
-    PbWriter old = {a,0,sizeof(a)}, current = {b,0,sizeof(b)};
+    PbWriter old = {a,0,sizeof(a)};
+    PacketBuffer current = {b,0,sizeof(b)};
     write_request(&old,cmd,guest,p);
     assert(!old.error && encode_room_request(rpcn_proto_load(),cmd,&current,guest,p));
     assert(old.size == n && current.size == n && !memcmp(a,b,n) && !memcmp(b,fixture,n));

@@ -29,12 +29,6 @@ _Static_assert(SET_VARIABLES == RPCN_TUS_SET_VARS && GET_VARIABLES == RPCN_TUS_G
                INFO_MAX == RPCN_TUS_INFO_MAX && MAX_SLOTS == RPCN_TUS_SLOTS, "TUS ABI");
 
 typedef struct { const uint8_t* data; size_t size; } Bytes;
-typedef struct { uint8_t* data; size_t size; } Encoder;
-typedef struct {
-    unsigned tag, wire;
-    uint64_t value;
-    Bytes bytes;
-} Field;
 
 typedef struct {
     Bytes owner, author, info;
@@ -68,63 +62,6 @@ static Transaction transactions[MAX_CONTEXTS];
 static uint32_t next_id = 1;
 
 /* RPCN 34 uses a 12-byte communication ID followed by a sized protobuf. */
-static void encode_integer(Encoder* e, uint64_t value)
-{
-    while (value >= 128) {
-        e->data[e->size++] = (uint8_t)(value | 128);
-        value >>= 7;
-    }
-    e->data[e->size++] = (uint8_t)value;
-}
-
-static void encode_number(Encoder* e, unsigned tag, uint64_t value)
-{
-    encode_integer(e, tag * 8);
-    encode_integer(e, value);
-}
-
-static void encode_bytes(Encoder* e, unsigned tag, const void* data, size_t size)
-{
-    encode_integer(e, tag * 8 + 2);
-    encode_integer(e, size);
-    if (size) memcpy(e->data + e->size, data, size);
-    e->size += size;
-}
-
-static int decode_integer(Bytes* src, uint64_t* value)
-{
-    *value = 0;
-    for (unsigned shift = 0; shift < 64 && src->size; shift += 7) {
-        uint8_t b = *src->data++;
-        src->size--;
-        if (shift == 63 && b > 1) return 0;
-        *value |= (uint64_t)(b & 127) << shift;
-        if (!(b & 128)) return 1;
-    }
-    return 0;
-}
-
-static int decode_field(Bytes* src, Field* field)
-{
-    uint64_t key, length;
-    *field = (Field){0};
-    if (!decode_integer(src, &key) || !(key >> 3) || key >> 32) return 0;
-    field->tag = (unsigned)(key >> 3);
-    field->wire = (unsigned)(key & 7);
-    switch (field->wire) {
-    case 0: return decode_integer(src, &field->value);
-    case 1: length = 8; break;
-    case 2: if (!decode_integer(src, &length)) return 0; break;
-    case 5: length = 4; break;
-    default: return 0;
-    }
-    if (length > src->size) return 0;
-    field->bytes = (Bytes){src->data, (size_t)length};
-    src->data += (size_t)length;
-    src->size -= (size_t)length;
-    return 1;
-}
-
 static int valid_npid(Bytes id)
 {
     if (!id.size || id.size >= RPCN_NPID_SIZE) return 0;
@@ -134,36 +71,6 @@ static int valid_npid(Bytes id)
               (c >= '0' && c <= '9') || c == '_' || c == '-')) return 0;
     }
     return 1;
-}
-
-static int decode_status(Bytes msg, Status* status, int variable)
-{
-    while (msg.size) {
-        Field f;
-        if (!decode_field(&msg, &f)) return 0;
-        if (f.tag == 1 && f.wire == 2) status->owner = f.bytes;
-        if (f.tag == 2 && f.wire == 0) status->has_data = f.value;
-        if (f.tag == 3 && f.wire == 0) status->timestamp = f.value;
-        if (f.tag == 4 && f.wire == 2) status->author = f.bytes;
-        if (f.tag == 5 && f.wire == 2 && !variable) status->info = f.bytes;
-        if (f.tag == 5 && f.wire == 0 && variable) status->value = f.value;
-        if (f.tag == 6 && f.wire == 0 && variable) status->old_value = f.value;
-    }
-    return valid_npid(status->owner) &&
-           (!status->has_data || valid_npid(status->author)) && status->info.size <= INFO_MAX;
-}
-
-static int decode_data(Bytes msg, Status* status, Bytes* data)
-{
-    Bytes metadata = {0};
-    while (msg.size) {
-        Field f;
-        if (!decode_field(&msg, &f)) return 0;
-        if (f.tag == 1 && f.wire == 2) metadata = f.bytes;
-        if (f.tag == 2 && f.wire == 2) *data = f.bytes;
-    }
-    return decode_status(metadata, status, 0) &&
-           (status->has_data ? data->size && data->size <= DATA_MAX : !data->size);
 }
 
 static int read_npid(uint8_t* base, uint64_t size, uint32_t addr, char* npid)
@@ -264,14 +171,6 @@ static uint32_t destroy_title(uint32_t id)
     return 0;
 }
 
-static void encode_target(Encoder* e, const char* npid)
-{
-    uint8_t user[RPCN_NPID_SIZE + 2];
-    Encoder message = {user, 0};
-    encode_bytes(&message, 2, npid, strlen(npid));
-    encode_bytes(e, 1, user, message.size);
-}
-
 static RpcnProtoBytes tus_id(const char* id)
 {
     return (RpcnProtoBytes){(const uint8_t*)id, (uint32_t)strlen(id)};
@@ -281,27 +180,7 @@ static int encode_payload(unsigned cmd, const RpcnProtoTusRequest* r, uint8_t* p
 {
     uint8_t* payload = packet + COMM_ID_SIZE + 4;
     const RpcnProtoApi* api = rpcn_proto_load();
-    if (api) return api->encode_tus(cmd, r, payload, capacity - COMM_ID_SIZE - 4);
-
-    // Compatibility path for older or missing DLLs. The callers bound all
-    // strings, slot counts, metadata and upload bytes before allocating packets.
-    Encoder e = {payload, 0};
-    encode_target(&e, (const char*)r->user.data);
-    for (uint32_t i = 0; i < r->count; ++i) {
-        encode_number(&e, 2, r->slots[i]);
-        if (cmd == SET_VARIABLES || cmd == ADD_VARIABLE)
-            encode_number(&e, 3, (uint64_t)r->values[i]);
-    }
-    if (cmd == SET_DATA) {
-        encode_bytes(&e, 3, r->data.data, r->data.size);
-        if (r->info.size) encode_bytes(&e, 4, r->info.data, r->info.size);
-    }
-    if (cmd == SET_DATA || cmd == ADD_VARIABLE) {
-        unsigned tag = cmd == SET_DATA ? 5 : 4;
-        if (r->has_date) encode_number(&e, tag, r->date);
-        if (r->author.size) encode_bytes(&e, tag + 1, r->author.data, r->author.size);
-    }
-    return (int)e.size;
+    return api ? api->encode_tus(cmd, r, payload, capacity - COMM_ID_SIZE - 4) : -1;
 }
 
 static int read_options(uint8_t* base, uint64_t size, uint32_t ptr, uint32_t* date, char* author)
@@ -359,32 +238,6 @@ static uint32_t copy_read_data(Transaction* tx, uint8_t* base)
         tx->read_remaining.size -= copied;
     }
     return copied;
-}
-
-static uint32_t decode_variables(Transaction* tx, Bytes msg, uint8_t* base)
-{
-    Status vars[MAX_SLOTS] = {0};
-    if (tx->command == ADD_VARIABLE) {
-        if (!decode_status(msg, vars, 1)) return BAD_REPLY;
-        /* RPCN can return the updated counter in both fields. Recover the
-           previous value from the atomic addition without another request. */
-        if (vars->has_data && vars->old_value == vars->value)
-            vars->old_value = vars->value - tx->variable_delta;
-        write_status(base, tx->out, VARIABLE_SIZE, vars);
-        return 0;
-    }
-    size_t count = 0;
-    while (msg.size) {
-        Field f;
-        if (!decode_field(&msg, &f)) return BAD_REPLY;
-        if (f.tag != 1 || f.wire != 2) continue;
-        if (count >= tx->count || !decode_status(f.bytes, &vars[count], 1)) return BAD_REPLY;
-        count++;
-    }
-    if (count != tx->count) return BAD_REPLY;
-    for (uint32_t i = 0; i < count; i++)
-        write_status(base, tx->out + i * VARIABLE_SIZE, VARIABLE_SIZE, &vars[i]);
-    return (uint32_t)count;
 }
 
 typedef struct {
@@ -465,17 +318,12 @@ static uint32_t handle_reply(Transaction* tx, const uint8_t* reply, size_t size,
                       (uint32_t)reply[3] << 16 | (uint32_t)reply[4] << 24;
     if (length != size - 5) return BAD_REPLY;
     const RpcnProtoApi* api = rpcn_proto_load();
-    if (api) {
-        TusOutput out = {tx, base, BAD_REPLY};
-        if (!api->decode_tus(tx->command, reply + 5, length, tx->command == GET_DATA ? 1 : tx->count,
-                             receive_tus, &out)) return out.result == OUT_OF_MEMORY ? OUT_OF_MEMORY : BAD_REPLY;
-        return out.result;
-    }
-    Bytes msg = {reply + 5, length};
-    if (tx->command != GET_DATA) return decode_variables(tx, msg, base);
-    if (!decode_data(msg, &tx->read_status, &tx->read_remaining)) return BAD_REPLY;
-    tx->read_size = (uint32_t)tx->read_remaining.size;
-    return copy_read_data(tx, base);
+    if (!api) return NETWORK_ERROR;
+    TusOutput out = {tx, base, BAD_REPLY};
+    uint32_t count = tx->command == GET_DATA ? 1 : tx->count;
+    if (!api->decode_tus(tx->command, reply + 5, length, count, receive_tus, &out))
+        return out.result == OUT_OF_MEMORY ? OUT_OF_MEMORY : BAD_REPLY;
+    return out.result;
 }
 
 static int finish_request(Transaction* tx, uint8_t* base, int wait)
@@ -489,7 +337,7 @@ static int finish_request(Transaction* tx, uint8_t* base, int wait)
         fprintf(stderr, "[TUS] %s slot %u result=0x%08x\n",
                 tx->command == GET_DATA ? "Read" : "Write", tx->slot, tx->result);
     if (tx->result & 0x80000000u || !tx->read_remaining.size) release_reply(tx);
-    else if (tx->read_storage) {
+    else {
         rpcn_job_release(tx->job);
         tx->job = NULL;
     }

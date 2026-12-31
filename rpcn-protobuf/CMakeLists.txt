@@ -88,15 +88,26 @@ if(RPCN_PROTO_TESTS)
   if(RPCN_TEST_CLANG)
     set(gen "${CMAKE_CURRENT_SOURCE_DIR}/../gen")
     set(probe "${CMAKE_CURRENT_BINARY_DIR}/compare.exe")
-    set(sources tests/compare.c tests/attributes.c tests/tus.c
+    set(common
       ${gen}/config.c ${gen}/settings.c ${gen}/rpcn_password.c ${gen}/rpcn.c ${gen}/rpcn_proto.c)
+    set(sources tests/compare.c tests/attributes.c tests/tus.c ${common})
     file(GLOB headers CONFIGURE_DEPENDS "${gen}/*.h")
     add_custom_command(OUTPUT "${probe}"
       COMMAND "${RPCN_TEST_CLANG}" -std=c11 -march=x86-64-v3 -O1 -D_CRT_SECURE_NO_WARNINGS
         "-I${gen}" ${sources} -o "${probe}" -lws2_32 -lsecur32 -lcrypt32 -lbcrypt
       WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
-      DEPENDS ${sources} ${headers} tests/abi.h tests/fixtures.h
+      DEPENDS ${sources} ${headers} tests/abi.h tests/fixtures.h tests/matching_reference.h tests/wire_reference.h
         ${gen}/game_p2p.c ${gen}/game_matching.c ${gen}/game_tus.c VERBATIM)
+    foreach(kind p2p tus)
+      set(integration "${CMAKE_CURRENT_BINARY_DIR}/${kind}-probe.exe")
+      set(inputs ../tests/${kind}-probe.c ${common} ${gen}/game_p2p.c ${gen}/game_matching.c ${gen}/game_tus.c)
+      add_custom_command(OUTPUT "${integration}"
+        COMMAND "${RPCN_TEST_CLANG}" -std=c11 -march=x86-64-v3 -O1 -D_CRT_SECURE_NO_WARNINGS
+          "-I${gen}" ${inputs} -o "${integration}" -lws2_32 -lsecur32 -lcrypt32 -lbcrypt
+        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+        DEPENDS ${inputs} ${headers} VERBATIM)
+      add_custom_target(${kind}-probe ALL DEPENDS "${integration}")
+    endforeach()
     add_custom_target(guest-compare ALL DEPENDS "${probe}")
     add_test(NAME guest-compare COMMAND "${probe}" "$<TARGET_FILE:proto-oracle>")
   endif()

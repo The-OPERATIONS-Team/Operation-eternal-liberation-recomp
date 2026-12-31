@@ -17,14 +17,14 @@ static BOOL CALLBACK load_module(PINIT_ONCE init, PVOID param, PVOID* context)
     WCHAR* name = n && n < ARRAYSIZE(path) ? wcsrchr(path, L'\\') : NULL;
     if (!name || wcscpy_s(name + 1, ARRAYSIZE(path) - (name + 1 - path),
                           L"rpcn-protobuf.dll")) {
-        fprintf(stderr, "[RPCN] Invalid DLL path, using C codecs.\n");
+        fprintf(stderr, "[RPCN] Invalid DLL path, RPCN unavailable.\n");
         return TRUE;
     }
     HMODULE mod = LoadLibraryExW(path, NULL, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR |
                                            LOAD_LIBRARY_SEARCH_SYSTEM32);
     if (!mod) {
         DWORD error = GetLastError();
-        fprintf(stderr, "[RPCN] rpcn-protobuf.dll unavailable (Win32 %lu), using C codecs.\n", error);
+        fprintf(stderr, "[RPCN] rpcn-protobuf.dll unavailable (Win32 %lu), RPCN unavailable.\n", error);
         return TRUE;
     }
     RpcnProtoGetApi get_api = (RpcnProtoGetApi)GetProcAddress(mod, RPCN_PROTO_ENTRY);
@@ -41,7 +41,7 @@ static BOOL CALLBACK load_module(PINIT_ONCE init, PVOID param, PVOID* context)
     else if (!table->decode_members || !table->decode_notice) reason = "missing member or notification codec";
     else if (!table->encode_tus || !table->decode_tus) reason = "missing TUS codec";
     if (reason) {
-        fprintf(stderr, "[RPCN] rpcn-protobuf.dll rejected (%s), using C codecs.\n", reason);
+        fprintf(stderr, "[RPCN] rpcn-protobuf.dll rejected (%s), RPCN unavailable.\n", reason);
         FreeLibrary(mod);
     } else {
         /* Retain the module for the lifetime of all RPCN workers and callbacks. */

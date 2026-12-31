@@ -303,6 +303,18 @@ add_custom_command(TARGET game POST_BUILD
 set_property(TARGET game APPEND PROPERTY LINK_DEPENDS
   "${CMAKE_CURRENT_SOURCE_DIR}/../config.example.ini")
 
+# The game build remains C-only. Online packages supply the separately built DLL.
+set(RPCN_PROTO_DLL "" CACHE FILEPATH "Path to the ABI 7 rpcn-protobuf.dll for online builds")
+if(RPCN_PROTO_DLL)
+  if(NOT EXISTS "${RPCN_PROTO_DLL}")
+    message(FATAL_ERROR "RPCN_PROTO_DLL does not exist: ${RPCN_PROTO_DLL}")
+  endif()
+  set_property(TARGET game APPEND PROPERTY LINK_DEPENDS "${RPCN_PROTO_DLL}")
+  add_custom_command(TARGET game POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${RPCN_PROTO_DLL}"
+      "$<TARGET_FILE_DIR:game>/rpcn-protobuf.dll" VERBATIM)
+endif()
+
 add_executable(rsxreplay
   config.c
   settings.c

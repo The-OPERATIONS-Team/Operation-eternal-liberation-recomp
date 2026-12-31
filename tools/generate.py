@@ -83,7 +83,6 @@ def sync_runtime(out):
         "game_p2p.h",
         "game_tus.c",
         "game_tus.h",
-        "matching_proto.h",
         "ppu_rt.c",
         "ppu_runtime.h",
         "rpcn.c",

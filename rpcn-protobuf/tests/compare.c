@@ -1,6 +1,19 @@
 // Compile the actual private decoder and PS3 writer without adding game exports.
 #include "game_p2p.c"
 #include "abi.h"
+typedef struct { const uint8_t* data; size_t size; } ByteView;
+#include "wire_reference.h"
+static int legacy_endpoint(PeerInfo* info, PbView msg)
+{
+    PbField f[3];
+    if (!pb_record(msg, f, 3) || f[1].bytes.size != 4) return 0;
+    const uint8_t* ip = f[1].bytes.data;
+    uint64_t port = pb_unwrap(f[2]);
+    if (!ip[0] || ip[0] >= 224 || !port || port > UINT16_MAX) return 0;
+    memcpy(&info->ip, ip, 4);
+    info->port = (uint16_t)port;
+    return 1;
+}
 #include "fixtures.h"
 #include <assert.h>
 

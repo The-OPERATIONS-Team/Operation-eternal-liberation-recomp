@@ -1,6 +1,6 @@
 # RPCN 34 Protobuf DLL
 
-This optional Windows x64 module belongs to ACI-CN-Recomp. Stage 06 loads
+ACI-CN-Recomp requires this Windows x64 module for online play. The game loads
 ABI 7 before the RPCN worker starts. The DLL handles command 27 replies,
 notification 12, the Protobuf messages for Matching2 commands 14–24,
 the command 62 reply, room notifications 0–4 and TUS commands 38, 39, 42, 45 and 46. C handles framing,
@@ -8,9 +8,10 @@ fixed-format fields, the leave result, status-only replies and transaction stora
 Deploy game.exe and rpcn-protobuf.dll together. No configuration changes
 are needed.
 
-If the DLL is absent or incompatible (including ABI 1–6), the existing C
-codecs remain active for the process lifetime. A rejected message does not
-trigger a second decode or network request.
+If the DLL is absent or incompatible, startup warns users with a configured
+RPCN host and RPCN login stops before making a connection. Leave Host blank
+in [RPCN] for offline play. The game has no fallback Protobuf codec.
+The old Matching2 and signaling references are compiled only into compare.exe.
 
 Matching request buffers belong to the caller. Each result sink runs
 synchronously and must copy all required room data before returning. The
@@ -66,8 +67,8 @@ cmake --build $b --parallel 12
 ctest --test-dir $b --output-on-failure
 ~~~
 
-Check that guest-compare is listed. It compiles the private P2P and Matching2
-routines directly in two C test translation units. The test loads the normal
+Check that guest-compare is listed. It compiles the private P2P, Matching2 and TUS
+routines directly in three C test translation units. The test loads the normal
 DLL for endpoint decoding and a separate proto-oracle.dll for SetUserInfo.
 The latter rebuilds known fields to exercise presence, ordering, embedded
 zeros, size queries and bounded serialization. Neither the oracle nor its
@@ -127,17 +128,20 @@ notifications into the game dispatcher. It checks event bytes, relocation
 offsets, membership and room state. A destruction event is tested this way
 because the local server transfers ownership while other members remain.
 
-### Stage 06 cloud save integration test
+## Stage 07 integration tests
 
-Build the C probe with the same sources and flags as the P2P probe, replacing
-tests/p2p-probe.c with gen/game_tus.c and tests/tus-probe.c. Keep assertions
-enabled. Use a disposable RPCN 34 directory with registration enabled on
-127.0.0.1 port 43133. This test creates an account, writes synthetic data,
-restarts its local server and verifies persistence in a fresh process.
+The Clang test build above also creates p2p-probe.exe and tus-probe.exe.
+Use a disposable RPCN 34 directory with registration enabled on 127.0.0.1
+port 43133. Run sequentially. These tests create temporary accounts on the
+test server and restart the server. TUS writes synthetic data and verifies
+persistence in a fresh process. Set RPCN_TEST_DLL to override the default
+DLL beside the probe.
 
-```powershell
-$env:RPCN_TEST_DLL = 'Build/Release/rpcn-protobuf.dll'
-python tests/test-p2p.py Build/Temp/rpcn34-lab Build/Temp/tus06.exe tus
-Remove-Item Env:RPCN_TEST_DLL
-python tests/test-p2p.py Build/Temp/rpcn34-lab Build/Temp/tus06.exe tus
-```
+~~~powershell
+$lab = 'Build/Temp/rpcn34-lab'
+python tests/test-rpcn-handshake.py $lab "$b/p2p-probe.exe"
+python tests/test-p2p.py $lab "$b/p2p-probe.exe"
+python tests/test-p2p.py $lab "$b/p2p-probe.exe" default-mesh
+python tests/test-p2p.py $lab "$b/p2p-probe.exe" password
+python tests/test-p2p.py $lab "$b/tus-probe.exe" tus
+~~~

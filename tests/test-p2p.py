@@ -6,7 +6,9 @@ if len(sys.argv) not in (3, 4):
     sys.exit("Usage: test-p2p.py RPCN_DIRECTORY PROBE_EXE [default-mesh|password|tus]")
 rpcn=Path(sys.argv[1]).resolve()
 exe=Path(sys.argv[2]).resolve()
-dll = os.environ.get('RPCN_TEST_DLL')
+dll = Path(os.environ.get('RPCN_TEST_DLL', exe.with_name('rpcn-protobuf.dll')))
+if not dll.is_file():
+    sys.exit('Set RPCN_TEST_DLL to the ABI 7 DLL or place it next to the probe')
 work=tempfile.TemporaryDirectory(dir=exe.parent)
 base=Path(work.name)
 port=43133
@@ -61,8 +63,7 @@ try:
             assert packet(sock)[3][0]==0
         # config.ini is resolved relative to the process image.
         (d/exe.name).write_bytes(exe.read_bytes())
-        if dll:
-            (d/'rpcn-protobuf.dll').write_bytes(Path(dll).read_bytes())
+        (d/'rpcn-protobuf.dll').write_bytes(dll.read_bytes())
         ip='127.0.0.2' if role=='host' else '127.0.0.3'
         (d/'config.ini').write_text(f'[RPCN]\nBindAddress={ip}\nHost=127.0.0.1\nPort={port}\nNpId={who}\nPassword="{pw}"\n',
                                    encoding='utf-8')
@@ -73,7 +74,7 @@ try:
             for mode in ('write', 'read'):
                 child=start(d/exe.name,[mode],d,log)
                 assert child.wait(30)==0,log.read_text()
-                marker = 'Protobuf DLL ABI 7 loaded' if dll else 'rpcn-protobuf.dll unavailable'
+                marker = 'Protobuf DLL ABI 7 loaded'
                 assert marker in log.read_text(),log.read_text()
                 print('TUS',mode,'passed',marker)
                 if mode == 'write':
@@ -109,7 +110,7 @@ try:
     for _ in range(100):
         logs = [(base/f'{directory.name}.log').read_text() for _, directory in probes]
         if all('datagram peer ready' in output for output in logs):
-            marker = 'Protobuf DLL ABI 7 loaded' if dll else 'rpcn-protobuf.dll unavailable'
+            marker = 'Protobuf DLL ABI 7 loaded'
             assert all(marker in output for output in logs), logs
             break
         assert all(proc.poll() is None for proc, _ in probes), '\n'.join(logs)

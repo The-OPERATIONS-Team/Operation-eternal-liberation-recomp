@@ -7,7 +7,7 @@
 #include "config.h"
 #include "rpcn.h"
 #include "rpcn_proto.h"
-#include "matching_proto.h"
+#include <string.h>
 #include "game_p2p.h"
 
 // One UDP mapping carries RPCN registration, SIGN v3 and virtual datagram ports.
@@ -617,20 +617,7 @@ static void incoming(int len, struct sockaddr_in from, uint64_t now)
     c->count++;
 }
 
-static int legacy_endpoint(PeerInfo* info, PbView msg)
-{
-    PbField f[3];
-    if (!pb_record(msg, f, 3) || f[1].bytes.size != 4) return 0;
-    const uint8_t* ip = f[1].bytes.data;
-    uint64_t port = pb_unwrap(f[2]);
-    if (!ip[0] || ip[0] >= 224 || !port || port > UINT16_MAX) return 0;
-    memcpy(&info->ip, ip, 4);
-    info->port = (uint16_t)port;
-    return 1;
-}
-
 // Command 27 includes a status byte. Notification 12 starts at the LE length.
-// Choose the codec once. A malformed payload is never retried with another one.
 static int read_endpoint(PeerInfo* info, const uint8_t* data, size_t size, int helper)
 {
     const size_t prefix = helper ? 4 : 5;
@@ -641,20 +628,11 @@ static int read_endpoint(PeerInfo* info, const uint8_t* data, size_t size, int h
     if (n != size - prefix) return 0;
     data += prefix;
     const RpcnProtoApi* api = rpcn_proto_load();
-    if (api) {
-        RpcnProtoEndpoint ep;
-        if (!(helper ? api->decode_helper : api->decode_endpoint)(data, n, &ep)) return 0;
-        memcpy(&info->ip, ep.ip, 4);
-        info->port = ep.port;
-        return 1;
-    }
-    PbView msg = {data, n};
-    if (helper) {
-        PbField f[3];
-        if (!pb_record(msg, f, 3)) return 0;
-        msg = f[2].bytes;
-    }
-    return legacy_endpoint(info, msg);
+    RpcnProtoEndpoint ep;
+    if (!api || !(helper ? api->decode_helper : api->decode_endpoint)(data, n, &ep)) return 0;
+    memcpy(&info->ip, ep.ip, 4);
+    info->port = ep.port;
+    return 1;
 }
 
 void signaling_helper(const uint8_t* data, size_t size)
