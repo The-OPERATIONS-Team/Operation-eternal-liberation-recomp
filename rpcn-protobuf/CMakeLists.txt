@@ -34,14 +34,17 @@ add_custom_command(OUTPUT np2_structs.pb.cc np2_structs.pb.h
   COMMAND "${RPCN_PROTOC}" "--proto_path=${CMAKE_CURRENT_SOURCE_DIR}/proto"
     "--cpp_out=${CMAKE_CURRENT_BINARY_DIR}" "${schema}"
   DEPENDS "${schema}" "${RPCN_PROTOC}" VERBATIM)
-add_library(rpcn-protobuf SHARED src/exports.cpp np2_structs.pb.cc np2_structs.pb.h)
+add_library(rpcn-schema STATIC np2_structs.pb.cc np2_structs.pb.h)
+target_include_directories(rpcn-schema PUBLIC "${CMAKE_CURRENT_BINARY_DIR}")
+target_link_libraries(rpcn-schema PUBLIC protobuf::libprotobuf-lite utf8_validity)
+add_library(rpcn-protobuf SHARED src/exports.cpp)
 # Keep ABI and generated-header dependencies even when Ninja cannot parse
 # the localized /showIncludes prefix of the installed MSVC language pack.
 set(abi_header "${CMAKE_CURRENT_SOURCE_DIR}/../gen/rpcn_proto.h")
 set_property(SOURCE src/exports.cpp APPEND PROPERTY OBJECT_DEPENDS
   "${abi_header}" "${CMAKE_CURRENT_BINARY_DIR}/np2_structs.pb.h")
-target_include_directories(rpcn-protobuf PRIVATE ../gen "${CMAKE_CURRENT_BINARY_DIR}")
-target_link_libraries(rpcn-protobuf PRIVATE protobuf::libprotobuf-lite utf8_validity)
+target_include_directories(rpcn-protobuf PRIVATE ../gen)
+target_link_libraries(rpcn-protobuf PRIVATE rpcn-schema)
 install(TARGETS rpcn-protobuf RUNTIME DESTINATION .)
 
 install(FILES proto/LICENSE DESTINATION licenses/rpcn-protobuf/schema)
@@ -52,6 +55,11 @@ install(FILES "${absl_SOURCE_DIR}/LICENSE" DESTINATION licenses/rpcn-protobuf/ab
 option(RPCN_PROTO_TESTS "Build standalone C loader tests" OFF)
 if(RPCN_PROTO_TESTS)
   enable_testing()
+  add_library(proto-oracle SHARED tests/oracle.cpp)
+  target_include_directories(proto-oracle PRIVATE ../gen)
+  target_link_libraries(proto-oracle PRIVATE rpcn-schema)
+  set_property(SOURCE tests/oracle.cpp APPEND PROPERTY OBJECT_DEPENDS
+    "${abi_header}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/abi.h" "${CMAKE_CURRENT_BINARY_DIR}/np2_structs.pb.h")
   set_property(SOURCE tests/probe.c tests/mock.c ../gen/rpcn_proto.c
     APPEND PROPERTY OBJECT_DEPENDS "${abi_header}")
   add_executable(proto-probe tests/probe.c ../gen/rpcn_proto.c)
@@ -73,4 +81,21 @@ if(RPCN_PROTO_TESTS)
   loader_test(wrong-abi "$<TARGET_FILE:WRONG_ABI>" "ABI mismatch")
   loader_test(short-table "$<TARGET_FILE:SHORT_TABLE>" "short API table")
   loader_test(no-decoder "$<TARGET_FILE:NO_DECODER>" "missing decoder")
+  # Private game routines require the same Clang intrinsics as game.exe.
+  set(RPCN_TEST_CLANG "" CACHE FILEPATH "Optional Clang driver for the guest differential probe")
+  if(RPCN_TEST_CLANG)
+    set(gen "${CMAKE_CURRENT_SOURCE_DIR}/../gen")
+    set(probe "${CMAKE_CURRENT_BINARY_DIR}/compare.exe")
+    set(sources tests/compare.c tests/attributes.c
+      ${gen}/config.c ${gen}/settings.c ${gen}/rpcn_password.c ${gen}/rpcn.c ${gen}/rpcn_proto.c)
+    file(GLOB headers CONFIGURE_DEPENDS "${gen}/*.h")
+    add_custom_command(OUTPUT "${probe}"
+      COMMAND "${RPCN_TEST_CLANG}" -std=c11 -march=x86-64-v3 -O1 -D_CRT_SECURE_NO_WARNINGS
+        "-I${gen}" ${sources} -o "${probe}" -lws2_32 -lsecur32 -lcrypt32 -lbcrypt
+      WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+      DEPENDS ${sources} ${headers} tests/abi.h tests/fixtures.h
+        ${gen}/game_p2p.c ${gen}/game_matching.c VERBATIM)
+    add_custom_target(guest-compare ALL DEPENDS "${probe}")
+    add_test(NAME guest-compare COMMAND "${probe}" "$<TARGET_FILE:proto-oracle>")
+  endif()
 endif()

@@ -41,3 +41,35 @@ The server repository's AGPL-3.0 license is preserved in [proto/LICENSE](proto/L
 Review the schema and generated code licensing before external distribution.
 When updating the schema, record the new source commit, blob and RPCN version,
 review the field changes and repeat the [migration tests](../Docs/RPCN_34_Protobuf_Migration.md).
+
+## Stage 03 differential probe
+
+Use the Ninja build above and pass the absolute path of the same x64 Clang
+driver used by the game. The extra CTest case is optional so MSVC-only
+builders can still run the seven loader tests.
+
+~~~powershell
+$clang = (Get-Command clang.exe).Source
+cmake -S rpcn-protobuf -B $b -DRPCN_PROTO_TESTS=ON "-DRPCN_TEST_CLANG=$clang"
+cmake --build $b --parallel 12
+ctest --test-dir $b --output-on-failure
+~~~
+
+Check that guest-compare is listed. It compiles the private P2P and Matching2
+routines directly in two C test translation units. The test loads the normal
+DLL for endpoint decoding and a separate proto-oracle.dll for SetUserInfo.
+The latter rebuilds known fields to exercise presence, ordering, embedded
+zeros, size queries and bounded serialization. Neither the oracle nor its
+export is installed. The test never starts an RPCN session.
+
+The checked-in header is generated from the same schema using prost 0.14.4.
+Rust is only needed to refresh fixtures. Run from the repository root.
+
+~~~powershell
+$fixtures = "rpcn-protobuf/tests/prost/Cargo.toml"
+cargo run --locked --quiet --manifest-path $fixtures --target-dir Build/Temp/prost03 |
+  Set-Content -Encoding ascii Build/Temp/fixtures.h
+git diff --no-index --ignore-cr-at-eol rpcn-protobuf/tests/fixtures.h Build/Temp/fixtures.h
+~~~
+
+Review differences before replacing the reference samples.
