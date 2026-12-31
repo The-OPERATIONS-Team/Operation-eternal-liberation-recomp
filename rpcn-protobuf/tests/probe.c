@@ -28,5 +28,11 @@ int main(int argc, char** argv)
         api->decode_helper(helper_ok, sizeof(helper_ok), NULL) ||
         api->decode_helper(helper_ok, sizeof(helper_ok)-1, &out) ||
         memcmp(&before, &out, sizeof(out))) return 10;
+    RpcnProtoSearch search = {0};
+    uint8_t buf[8];
+    search.world = 1;
+    if (api->encode_search(&search, buf, sizeof(buf)) != 2 || buf[0] != 16 || buf[1] != 1)
+        return 11;
+    if (api->decode_search(search_response, sizeof(search_response), NULL, NULL)) return 12;
     return 0;
 }

@@ -13,6 +13,8 @@ __declspec(dllexport) const RpcnProtoApi* __cdecl rpcn_proto_get_api(uint32_t ve
 {
 #ifdef WRONG_ABI
     static const RpcnProtoApi api = {1, sizeof(api), dummy, dummy};
+#elif defined(NO_SEARCH)
+    static const RpcnProtoApi api = {RPCN_PROTO_ABI, sizeof(api), dummy, dummy, NULL, NULL};
 #elif defined(SHORT_TABLE)
     static const RpcnProtoApi api = {RPCN_PROTO_ABI, 8, dummy, dummy};
 #else

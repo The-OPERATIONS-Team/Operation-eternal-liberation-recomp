@@ -65,4 +65,79 @@ fn main() {
             ],
         },
     );
+    let int = IntAttr {
+        id: wrap(76),
+        num: 42,
+    };
+    let bin = BinAttr {
+        id: wrap(84),
+        data: vec![1, 0, 255],
+    };
+    emit(
+        "search_request",
+        SearchRoomRequest {
+            option: -1,
+            world_id: 7,
+            lobby_id: 0,
+            range_filter_start_index: 2,
+            range_filter_max: 20,
+            flag_filter: 0x80000001,
+            flag_attr: 1,
+            int_filter: vec![IntSearchFilter {
+                search_operator: Some(Uint8 { value: 1 }),
+                attr: Some(int.clone()),
+            }],
+            bin_filter: vec![BinSearchFilter {
+                search_operator: Some(Uint8 { value: 0 }),
+                attr: Some(bin.clone()),
+            }],
+            attr_id: vec![Uint16 { value: 84 }, Uint16 { value: 76 }],
+        },
+    );
+    let room = RoomDataExternal {
+        server_id: wrap(11),
+        world_id: 7,
+        public_slot_num: wrap(6),
+        private_slot_num: wrap(2),
+        lobby_id: 0x100000002,
+        room_id: 0x8000000100000003,
+        open_public_slot_num: wrap(4),
+        max_slot: wrap(8),
+        open_private_slot_num: wrap(1),
+        cur_member_num: wrap(3),
+        password_slot_mask: 0x8000000000000001,
+        flag_attr: 0xaabbccdd,
+        owner: Some(UserInfo {
+            np_id: "RoomOwner".into(),
+            online_name: "Test".into(),
+            avatar_url: "avatar".into(),
+        }),
+        room_group: vec![RoomGroup {
+            group_id: Some(Uint8 { value: 2 }),
+            with_password: true,
+            label: vec![65, 0, 66],
+            slot_num: 4,
+            cur_group_member_num: 2,
+        }],
+        room_searchable_int_attr_external: vec![int],
+        room_searchable_bin_attr_external: vec![bin],
+        room_bin_attr_external: vec![BinAttr {
+            id: wrap(90),
+            data: vec![0, 1, 2, 3, 4],
+        }],
+    };
+    emit(
+        "search_response",
+        SearchRoomResponse {
+            start_index: 2,
+            total: 9,
+            rooms: vec![
+                room,
+                RoomDataExternal {
+                    room_id: 123,
+                    ..Default::default()
+                },
+            ],
+        },
+    );
 }

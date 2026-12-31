@@ -6,6 +6,7 @@
 #include "game_p2p.h"
 #include "matching_proto.h"
 #include "rpcn.h"
+#include "rpcn_proto.h"
 #include "settings.h"
 
 enum {
@@ -20,6 +21,9 @@ enum {
     MAX_REQUESTS = 32, MAX_SERVERS = 256, MAX_ITEMS = 64,
     PACKET_CAP = 32768, REPLY_CAP = 131072, POINTER_CAP = 4096
 };
+
+_Static_assert(MAX_ITEMS == RPCN_PROTO_ITEMS && PACKET_CAP - 16 == RPCN_SEARCH_REQUEST_MAX &&
+               REPLY_CAP - 5 == RPCN_SEARCH_REPLY_MAX, "RPCN search ABI limits");
 
 typedef struct {
     uint8_t* bytes;
@@ -418,6 +422,82 @@ static int list_reply(EventData* data, unsigned command, PbView view)
     return !data->error;
 }
 
+static PbView search_view(RpcnProtoBytes bytes)
+{
+    return (PbView){bytes.data, bytes.size};
+}
+
+static void search_bins(EventData* data, uint32_t field, const RpcnProtoBinAttr* attrs, uint32_t count)
+{
+    uint32_t at = array(data, field, field + 4, count, 12, 4);
+    for (uint32_t i = 0; i < count && !data->error; ++i, at += 12) {
+        PPU_STH(data->bytes, at, attrs[i].id);
+        PPU_STW(data->bytes, at + 8, attrs[i].bytes.size);
+        copy_bytes(data, at + 4, search_view(attrs[i].bytes), RPCN_PROTO_BIN_MAX);
+    }
+}
+
+// All views are borrowed only during this call. EventData owns the guest
+// bytes and offset list until GetEventData relocates them or the event expires.
+static int32_t __cdecl search_results(void* opaque, uint32_t start, uint32_t total,
+                                     const RpcnProtoRoom* rooms, uint32_t count)
+{
+    EventData* data = opaque;
+    if (count > MAX_ITEMS || (count && !rooms)) return 0;
+    allocate(data, 16, 4);
+    if (data->error) return 0;
+    uint8_t* b = data->bytes;
+    PPU_STW(b, 0, start);
+    PPU_STW(b, 4, total);
+    uint32_t at = array(data, 12, 8, count, 88, 8);
+    for (uint32_t i = 0; i < count && !data->error; ++i, at += 88) {
+        const RpcnProtoRoom* r = &rooms[i];
+        if (r->npid.size >= RPCN_NPID_SIZE || r->group_count > MAX_ITEMS ||
+            r->int_count > MAX_ITEMS || r->searchable_count > MAX_ITEMS || r->bin_count > MAX_ITEMS)
+            return 0;
+        PPU_STH(b, at + 4, r->server);
+        PPU_STW(b, at + 8, r->world);
+        PPU_STH(b, at + 12, r->public_slots);
+        PPU_STH(b, at + 14, r->private_slots);
+        PPU_STD(b, at + 16, r->lobby);
+        PPU_STD(b, at + 24, r->room);
+        PPU_STH(b, at + 32, r->open_public);
+        PPU_STH(b, at + 34, r->max_slots);
+        PPU_STH(b, at + 36, r->open_private);
+        PPU_STH(b, at + 38, r->members);
+        PPU_STD(b, at + 40, r->password_mask);
+        PPU_STW(b, at + 60, r->flags);
+        if (r->npid.size) {
+            uint32_t owner = allocate(data, 44, 4);
+            point(data, at + 48, owner);
+            if (data->error) return 0;
+            memcpy(b + owner, r->npid.data, r->npid.size);
+            copy_string(data, owner + 36, search_view(r->name), 52);
+            copy_string(data, owner + 40, search_view(r->avatar), 128);
+        }
+        uint32_t g = array(data, at + 52, at + 56, r->group_count, 20, 4);
+        for (uint32_t j = 0; j < r->group_count && !data->error; ++j, g += 20) {
+            const RpcnProtoGroup* group = &r->groups[j];
+            if (group->label.size > 8) return 0;
+            b[g] = group->id;
+            b[g + 1] = group->password;
+            b[g + 2] = group->label.size != 0;
+            if (group->label.size) memcpy(b + g + 4, group->label.data, group->label.size);
+            PPU_STW(b, g + 12, group->slots);
+            PPU_STW(b, g + 16, group->members);
+        }
+        uint32_t a = array(data, at + 64, at + 68, r->int_count, 8, 4);
+        for (uint32_t j = 0; j < r->int_count && !data->error; ++j, a += 8) {
+            PPU_STH(b, a, r->ints[j].id);
+            PPU_STW(b, a + 4, r->ints[j].value);
+        }
+        search_bins(data, at + 72, r->searchable, r->searchable_count);
+        search_bins(data, at + 80, r->bins, r->bin_count);
+        if (i + 1 < count) point(data, at, at + 88);
+    }
+    return !data->error;
+}
+
 static uint32_t rpcn_error(unsigned code)
 {
     switch (code) {
@@ -508,6 +588,14 @@ static uint32_t decode_reply(Request* request, const uint8_t* reply, size_t size
     }
     if (size < 5 || read_le(reply + 1, 4) != size - 5) return SERVER_FAILURE;
     PbView msg = {reply + 5, size - 5};
+    if (command == SEARCH_ROOM) {
+        const RpcnProtoApi* api = rpcn_proto_load();
+        if (api) {
+            if (msg.size > RPCN_SEARCH_REPLY_MAX) return SERVER_FAILURE;
+            return api->decode_search(msg.data, (uint32_t)msg.size, search_results, data)
+                ? 0 : SERVER_FAILURE;
+        }
+    }
     if (command == SEARCH_ROOM || command == EXTERNAL_LIST || command == EXTERNAL_MEMBERS)
         return list_reply(data, command, msg) ? 0 : SERVER_FAILURE;
     if (command == CREATE_ROOM || command == JOIN_ROOM) {
@@ -681,6 +769,41 @@ static void write_create(PbWriter* w, Guest g, uint32_t p)
     }
 }
 
+static int encode_search_request(const RpcnProtoApi* api, PbWriter* w, Guest g, uint32_t p)
+{
+    RpcnProtoSearch req = {0};
+    req.option = (int32_t)word(g, p);
+    req.lobby = quad(g, p + 8);
+    req.world = room_world(word(g, p + 4), req.lobby);
+    req.start = word(g, p + 16);
+    req.max_results = word(g, p + 20);
+    req.flag_filter = word(g, p + 24);
+    req.flags = word(g, p + 28);
+    uint32_t ints = word(g, p + 32), bins = word(g, p + 40), ids = word(g, p + 48);
+    req.int_count = word(g, p + 36);
+    req.bin_count = word(g, p + 44);
+    req.id_count = word(g, p + 52);
+    if (!span(g, ints, req.int_count, 12) || !span(g, bins, req.bin_count, 16) ||
+        !span(g, ids, req.id_count, 2)) return 0;
+    for (uint32_t i = 0; i < req.int_count; ++i, ints += 12) {
+        req.ints[i].op = g.base[ints];
+        req.ints[i].id = half(g, ints + 4);
+        req.ints[i].value = word(g, ints + 8);
+    }
+    for (uint32_t i = 0; i < req.bin_count; ++i, bins += 16) {
+        uint32_t addr = word(g, bins + 8), size = word(g, bins + 12);
+        if (size > RPCN_PROTO_BIN_MAX || (size && !range(g.size, addr, size))) return 0;
+        req.bins[i].op = g.base[bins];
+        req.bins[i].id = half(g, bins + 4);
+        req.bins[i].bytes = (RpcnProtoBytes){size ? g.base + addr : NULL, size};
+    }
+    for (uint32_t i = 0; i < req.id_count; ++i, ids += 2) req.ids[i] = half(g, ids);
+    int32_t n = api->encode_search(&req, w->data, (uint32_t)w->capacity);
+    if (n < 0 || (size_t)n > w->capacity) return 0;
+    w->size = (size_t)n;
+    return 1;
+}
+
 static void write_request(PbWriter* w, unsigned command, Guest g, uint32_t p)
 {
     switch (command) {
@@ -797,7 +920,10 @@ static uint32_t submit(const Operation* op, Guest g, uint32_t p, uint32_t opt, u
         bytes += 8;
     } else {
         PbWriter w = {packet + 16, 0, sizeof(packet) - 16};
-        write_request(&w, command, g, p);
+        const RpcnProtoApi* api = command == SEARCH_ROOM ? rpcn_proto_load() : NULL;
+        if (api) {
+            if (!encode_search_request(api, &w, g, p)) return INVALID;
+        } else write_request(&w, command, g, p);
         if (w.error) return INVALID;
         write_le(packet + 12, w.size, 4);
         bytes = 16 + w.size;

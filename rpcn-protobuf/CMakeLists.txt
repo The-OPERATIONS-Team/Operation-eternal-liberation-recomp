@@ -37,11 +37,11 @@ add_custom_command(OUTPUT np2_structs.pb.cc np2_structs.pb.h
 add_library(rpcn-schema STATIC np2_structs.pb.cc np2_structs.pb.h)
 target_include_directories(rpcn-schema PUBLIC "${CMAKE_CURRENT_BINARY_DIR}")
 target_link_libraries(rpcn-schema PUBLIC protobuf::libprotobuf-lite utf8_validity)
-add_library(rpcn-protobuf SHARED src/exports.cpp)
+add_library(rpcn-protobuf SHARED src/exports.cpp src/search.cpp)
 # Keep ABI and generated-header dependencies even when Ninja cannot parse
 # the localized /showIncludes prefix of the installed MSVC language pack.
 set(abi_header "${CMAKE_CURRENT_SOURCE_DIR}/../gen/rpcn_proto.h")
-set_property(SOURCE src/exports.cpp APPEND PROPERTY OBJECT_DEPENDS
+set_property(SOURCE src/exports.cpp src/search.cpp APPEND PROPERTY OBJECT_DEPENDS
   "${abi_header}" "${CMAKE_CURRENT_BINARY_DIR}/np2_structs.pb.h")
 target_include_directories(rpcn-protobuf PRIVATE ../gen)
 target_link_libraries(rpcn-protobuf PRIVATE rpcn-schema)
@@ -70,10 +70,10 @@ if(RPCN_PROTO_TESTS)
       "-Dprobe=$<TARGET_FILE:proto-probe>" "-Dscenario=${scenario}"
       "-Ddll=${dll}" "-Dexpected=${expected}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/run.cmake")
   endfunction()
-  loader_test(valid "$<TARGET_FILE:rpcn-protobuf>" "ABI 2 loaded")
+  loader_test(valid "$<TARGET_FILE:rpcn-protobuf>" "ABI 3 loaded")
   loader_test(missing "" "Win32 126")
   loader_test(x86 "$ENV{SystemRoot}/SysWOW64/version.dll" "Win32 193")
-  foreach(mock NO_ENTRY WRONG_ABI SHORT_TABLE NO_DECODER)
+  foreach(mock NO_ENTRY WRONG_ABI SHORT_TABLE NO_DECODER NO_SEARCH)
     add_library(${mock} SHARED tests/mock.c)
     target_include_directories(${mock} PRIVATE ../gen)
     target_compile_definitions(${mock} PRIVATE ${mock})
@@ -81,6 +81,7 @@ if(RPCN_PROTO_TESTS)
   loader_test(no-entry "$<TARGET_FILE:NO_ENTRY>" "missing export")
   loader_test(wrong-abi "$<TARGET_FILE:WRONG_ABI>" "ABI mismatch")
   loader_test(short-table "$<TARGET_FILE:SHORT_TABLE>" "short API table")
+  loader_test(no-search "$<TARGET_FILE:NO_SEARCH>" "missing search codec")
   loader_test(no-decoder "$<TARGET_FILE:NO_DECODER>" "missing decoder")
   # Private game routines require the same Clang intrinsics as game.exe.
   set(RPCN_TEST_CLANG "" CACHE FILEPATH "Optional Clang driver for the guest differential probe")

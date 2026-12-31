@@ -14,11 +14,16 @@
 CHECK_LAYOUT(sizeof(RpcnProtoEndpoint) == 6, "endpoint size");
 CHECK_LAYOUT(offsetof(RpcnProtoEndpoint, ip) == 0, "ip offset");
 CHECK_LAYOUT(offsetof(RpcnProtoEndpoint, port) == 4, "port offset");
-CHECK_LAYOUT(sizeof(RpcnProtoApi) == 24, "x64 table size");
+CHECK_LAYOUT(sizeof(RpcnProtoApi) == 40, "x64 table size");
 CHECK_LAYOUT(offsetof(RpcnProtoApi, abi_version) == 0, "version offset");
 CHECK_LAYOUT(offsetof(RpcnProtoApi, struct_size) == 4, "size offset");
 CHECK_LAYOUT(offsetof(RpcnProtoApi, decode_endpoint) == 8, "decoder offset");
 CHECK_LAYOUT(offsetof(RpcnProtoApi, decode_helper) == 16, "helper offset");
+CHECK_LAYOUT(offsetof(RpcnProtoApi, encode_search) == 24, "search encoder offset");
+CHECK_LAYOUT(offsetof(RpcnProtoApi, decode_search) == 32, "search decoder offset");
+CHECK_LAYOUT(sizeof(RpcnProtoSearch) == 2224, "search request size");
+CHECK_LAYOUT(offsetof(RpcnProtoRoom, groups) == 112, "room groups offset");
+CHECK_LAYOUT(sizeof(RpcnProtoRoom) == 5744, "external room size");
 #undef CHECK_LAYOUT
 
 /* Test-only round trip of known SetUserInfo fields. -1 invalid, otherwise

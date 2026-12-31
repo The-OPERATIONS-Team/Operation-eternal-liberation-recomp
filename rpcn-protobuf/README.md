@@ -1,14 +1,18 @@
 # RPCN 34 Protobuf DLL
 
-This optional Windows x64 module belongs to ACI-CN-Recomp. Stage 04 loads
-ABI 2 before the RPCN worker starts. Live command 27 replies (SignalingAddr)
-and notification 12 (MatchingSignalingInfo) use the DLL. Matching2 room
-messages and TUS still use the game's C codecs. Deploy game.exe and
-rpcn-protobuf.dll together. No configuration changes are needed.
+This optional Windows x64 module belongs to ACI-CN-Recomp. Stage 05A loads
+ABI 3 before the RPCN worker starts. The DLL handles command 27 replies,
+notification 12 and both directions of command 17 (SearchRoom). The other
+Matching2 messages and TUS still use the game's C codecs. Deploy game.exe
+and rpcn-protobuf.dll together. No configuration changes are needed.
 
-If the DLL is missing or incompatible (including ABI 1), signaling uses
-the legacy decoder for the process lifetime. A rejected message does not
-trigger a second decode or network request.
+If the DLL is missing or incompatible (including ABI 1 and 2), signaling and
+room search use the legacy C codecs for the process lifetime. A rejected
+message does not trigger a second decode or network request.
+
+Search request buffers belong to the caller. The search result sink runs
+synchronously and must copy all required room data before returning. The
+game owns the big-endian event storage and guest pointer relocation table.
 
 ## Build
 
@@ -47,11 +51,11 @@ Review the schema and generated code licensing before external distribution.
 When updating the schema, record the new source commit, blob and RPCN version,
 review the field changes and repeat the [migration tests](../Docs/RPCN_34_Protobuf_Migration.md).
 
-## Stage 03 differential probe
+## Differential probe
 
 Use the Ninja build above and pass the absolute path of the same x64 Clang
 driver used by the game. The extra CTest case is optional so MSVC-only
-builders can still run the seven loader tests.
+builders can still run the eight loader tests.
 
 ~~~powershell
 $clang = (Get-Command clang.exe).Source
@@ -66,8 +70,9 @@ DLL for endpoint decoding and a separate proto-oracle.dll for SetUserInfo.
 The latter rebuilds known fields to exercise presence, ordering, embedded
 zeros, size queries and bounded serialization. Neither the oracle nor its
 export is installed. Stage 04 also checks framed replies and notifications, error paths,
-and SIGN v3 command 7 on a loopback UDP socket. The differential probe
-never starts an RPCN session.
+and SIGN v3 command 7 on a loopback UDP socket. Stage 05A adds request and response
+fixtures, checking guest room bytes and relocation offsets against the
+legacy C codec. The differential probe never starts an RPCN session.
 
 The checked-in header is generated from the same schema using prost 0.14.4.
 Rust is only needed to refresh fixtures. Run from the repository root.

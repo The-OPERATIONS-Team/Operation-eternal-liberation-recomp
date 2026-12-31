@@ -74,3 +74,104 @@ void compare_attributes(RoundTrip fn)
         assert(!w.error && (fn(big, w.size, NULL, 0) > 0) == (len == 1024));
     }
 }
+
+static void compare_search_request(const RpcnProtoApi* api)
+{
+    uint8_t mem[512] = {0}, a[512], b[512];
+    Guest g = {mem, sizeof(mem)};
+    const uint32_t p = 16;
+    PPU_STW(mem, p, UINT32_MAX);
+    PPU_STW(mem, p+4, 99);
+    context.sole_world = 7;
+    PPU_STW(mem, p+16, 2);
+    PPU_STW(mem, p+20, 20);
+    PPU_STW(mem, p+24, 0x80000001);
+    PPU_STW(mem, p+28, 1);
+    PPU_STW(mem, p+32, 128);
+    PPU_STW(mem, p+36, 1);
+    PPU_STW(mem, p+40, 160);
+    PPU_STW(mem, p+44, 1);
+    PPU_STW(mem, p+48, 200);
+    PPU_STW(mem, p+52, 2);
+    mem[128] = 1;
+    PPU_STH(mem, 132, 76);
+    PPU_STW(mem, 136, 42);
+    PPU_STH(mem, 164, 84);
+    PPU_STW(mem, 168, 240);
+    PPU_STW(mem, 172, 3);
+    mem[240] = 1;
+    mem[242] = 255;
+    PPU_STH(mem, 200, 84);
+    PPU_STH(mem, 202, 76);
+    for (unsigned lobby = 0; lobby <= 1; ++lobby) {
+        PPU_STD(mem, p+8, lobby ? UINT64_C(0x10000000a) : 0);
+        PbWriter old = {a, 0, sizeof(a)}, current = {b, 0, sizeof(b)};
+        write_request(&old, SEARCH_ROOM, g, p);
+        assert(!old.error && encode_search_request(api, &current, g, p));
+        assert(current.size == old.size && !memcmp(a, b, old.size));
+        if (!lobby) assert(old.size == sizeof(search_request) && !memcmp(a, search_request, old.size));
+        memset(b, 0x55, sizeof(b));
+        current.capacity = old.size - 1;
+        assert(!encode_search_request(api, &current, g, p));
+        for (unsigned i = 0; i < sizeof(b); ++i) assert(b[i] == 0x55);
+    }
+    context.sole_world = 0;
+    PbWriter w = {b, 0, sizeof(b)};
+    PPU_STW(mem, 168, 511);
+    assert(!encode_search_request(api, &w, g, p));
+    PPU_STW(mem, 172, 0);
+    assert(encode_search_request(api, &w, g, p));
+    PPU_STW(mem, p+52, 65);
+    assert(!encode_search_request(api, &w, g, p));
+}
+
+static void compare_search_reply(const uint8_t* wire, size_t n)
+{
+    uint8_t frame[512] = {0};
+    assert(n <= sizeof(frame)-5);
+    write_le(frame+1, n, 4);
+    memcpy(frame+5, wire, n);
+    Request req = {.command=SEARCH_ROOM};
+    EventData old = {.bytes=calloc(1, REPLY_CAP)};
+    assert(old.bytes && list_reply(&old, SEARCH_ROOM, (PbView){wire,n}));
+    assert(!decode_reply(&req, frame, n+5));
+    memset(frame, 0xff, sizeof(frame));
+    assert(old.size == req.data.size && old.count == req.data.count);
+    assert(!memcmp(old.bytes, req.data.bytes, old.size));
+    assert(!memcmp(old.pointers, req.data.pointers, old.count * sizeof(uint32_t)));
+    if (n) {
+        assert(PPU_LW(req.data.bytes, 8) == 2 && PPU_LW(req.data.bytes, 12) == 16);
+        assert(PPU_LW(req.data.bytes, 16) == 104);
+        assert(PPU_LD(req.data.bytes, 104+24) == 123);
+    }
+    free(old.bytes);
+    free(req.data.bytes);
+}
+
+static int32_t __cdecl reject_sink(void* opaque, uint32_t start, uint32_t total,
+                                  const RpcnProtoRoom* rooms, uint32_t count)
+{
+    ++*(unsigned*)opaque;
+    return 0;
+}
+
+void compare_search(void)
+{
+    const RpcnProtoApi* api = rpcn_proto_load();
+    assert(api);
+    compare_search_request(api);
+    compare_search_reply(search_response, sizeof(search_response));
+    compare_search_reply(search_response, 0);
+    unsigned calls = 0;
+    // Wrapped server ID 2^32+1 must not silently truncate to 1.
+    const uint8_t overflow[] = {26,10,10,6,8,0x81,0x80,0x80,0x80,0x10,48,1};
+    assert(!api->decode_search(overflow, sizeof(overflow), reject_sink, &calls));
+    assert(!api->decode_search(search_response, sizeof(search_response)-1, reject_sink, &calls));
+    uint8_t room_list[65*4];
+    for (int i = 0; i < 65; ++i) memcpy(room_list + i*4, (uint8_t[]){26,2,48,1}, 4);
+    assert(!api->decode_search(room_list, sizeof(room_list), reject_sink, &calls));
+    assert(!calls);
+    assert(!api->decode_search(room_list, sizeof(room_list)-4, reject_sink, &calls));
+    assert(calls == 1);
+    puts("PASS search filters, scope, limits, room list, guest bytes and relocations");
+}
