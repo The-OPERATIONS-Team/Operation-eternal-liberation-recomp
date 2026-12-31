@@ -12,9 +12,10 @@ set_source_files_properties(
   ../rsx/vp_spirv.c
   ../rsx/spv.c
   ../rsx/vr.c
+  ../rsx/pac.c
   PROPERTIES COMPILE_OPTIONS "-O2")
 set(SHADER_SOURCES ../rsx/fp_decode.c ../rsx/fp_spirv.c ../rsx/spv.c ../rsx/spv.h ../rsx/vp_decode.c ../rsx/vp_spirv.c
-  ../rsx/vk_draw.c ../rsx/vk_ahead.inc ../rsx/vk_vr.inc)
+  ../rsx/vk_draw.c ../rsx/vk_ahead.inc ../rsx/vk_library.inc ../rsx/vk_vr.inc ../rsx/pac.c)
 set(SHADER_STAMP "")
 foreach(file ${SHADER_SOURCES})
   file(SHA1 "${CMAKE_CURRENT_SOURCE_DIR}/${file}" hash)
@@ -105,6 +106,7 @@ add_executable(game
   ../rsx/vp_spirv.c
   ../rsx/fp_spirv.c
   ../rsx/vk_draw.c
+  ../rsx/pac.c
   ../rsx/tex_decode.c
   ../rsx/dbg_shaders.c
   ../rsx/dres.c
@@ -324,6 +326,7 @@ add_executable(rsxreplay
   ../rsx/vp_spirv.c
   ../rsx/fp_spirv.c
   ../rsx/vk_draw.c
+  ../rsx/pac.c
   ../rsx/tex_decode.c
   ../rsx/dbg_shaders.c
   ../rsx/dres.c

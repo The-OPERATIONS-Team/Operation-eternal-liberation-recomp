@@ -199,7 +199,7 @@ static void surf_link(Surf* s){
 }
 
 typedef struct { uint64_t key, same, last_use; VkPipeline pipe;
-                 uint32_t used_attrs, tex_used, vtex_used, nconst; int next, kept; } Pipe;
+                 uint32_t used_attrs, tex_used, vtex_used, nconst; int next, kept, job; } Pipe;
 #define NPIPE     8192
 #define NPIPEBUCK 16384
 static Pipe g_pipe[NPIPE]; static int g_npipe;
@@ -463,6 +463,7 @@ static VkImageViewType flat_view_type(void){
     return g_vr?VK_IMAGE_VIEW_TYPE_2D_ARRAY:VK_IMAGE_VIEW_TYPE_2D;
 }
 
+static CRITICAL_SECTION g_translate_lock;
 static void ahead_start(void);
 static int draw_up(void){
     if(g_up) return g_up>0;
@@ -722,6 +723,7 @@ static int draw_up(void){
       } }
 
     g_up=1;
+    InitializeCriticalSection(&g_translate_lock);
     ahead_start();
     fprintf(stderr,"[RSXD] draw path up\n");
     return 1;
@@ -1413,7 +1415,9 @@ static uint32_t vtex_half_texel_mask(void){
 }
 
 static VkPipelineCache pipe_cache(void);
+static volatile LONG g_pcache_new;
 #include "vk_ahead.inc"
+#include "vk_library.inc"
 
 static VkPipelineCache g_pcache;
 static volatile LONG g_pcache_new;
@@ -1426,6 +1430,7 @@ static DWORD WINAPI pipe_cache_saver(LPVOID arg){
     for(;;){
         Sleep(10000);
         ahead_flush();
+        library_save();
         LONG now=g_pcache_new;
         if(now==saved) continue;
         size_t n=0;
@@ -1571,7 +1576,7 @@ static VkPipeline pipe_get(int mask,uint32_t prim, uint32_t attr_present_mask, c
         g_rsx.depth_mask,g_rsx.cull_enable,g_rsx.cull_face,g_rsx.front_face,
         g_rsx.fp_control,g_rsx.color_mask,0,g_rsx.color_target,
         g_rsx.alpha_test,g_rsx.alpha_test?g_rsx.alpha_func:0,
-        g_rsx.alpha_test?g_rsx.alpha_ref:0,
+        0,
         (prim==1)?g_rsx.point_sprite:0u,
         g_rsx.poly_offs_fill!=0};
     uint32_t reads=vp_program_attributes(vp_h,start,nvp);
@@ -1596,6 +1601,7 @@ static VkPipeline pipe_get(int mask,uint32_t prim, uint32_t attr_present_mask, c
         Pipe* p=&g_pipe[s-1];
         if(p->key!=h) continue;
         p->last_use=++g_pipe_clock;
+        if(p->job) library_better(p);
         *out_used_attrs=p->used_attrs;
         *out_tex_used=p->tex_used;
         *out_vtex_used=p->vtex_used;
@@ -1647,7 +1653,9 @@ static VkPipeline pipe_get(int mask,uint32_t prim, uint32_t attr_present_mask, c
         fps.tex_type[u]=(uint8_t)tex_target(u); }
     for(int u=0;u<16;u++) fps.remap[u]=g_rsx.tex[u].control1;
     FpMeta meta;
+    EnterCriticalSection(&g_translate_lock);
     int nfs=fp_translate(&fps,fs_spv,262144,&meta);
+    LeaveCriticalSection(&g_translate_lock);
     if(!nfs){ static int wn2; if(wn2++<16) fprintf(stderr,"[RSXD] fp_translate failed\n"); return VK_NULL_HANDLE; }
     VpProgram vp={.instr=(const uint32_t(*)[4])g_rsx.vp_instr,.start=start,.nconst=468,
                   .vtex_half_mask=vtex_half_mask,
@@ -1655,7 +1663,9 @@ static VkPipeline pipe_get(int mask,uint32_t prim, uint32_t attr_present_mask, c
                   .stereo=plan->kind!=VR_MONO,.plane=plan->kind==VR_PLANE,
                   .nmatrix=plan->matrices.count,.matrix=plan->matrices.base};
     uint32_t used=0, outs=0, vtexu=0;
+    EnterCriticalSection(&g_translate_lock);
     int nvs=vp_translate(&vp,vs_spv,262144,&used,&outs,&vtexu);
+    LeaveCriticalSection(&g_translate_lock);
     if(!nvs){ static int wn; if(wn++<16) fprintf(stderr,"[RSXD] vp_translate failed\n"); return VK_NULL_HANDLE; }
     { static int flatfs=-1, passvs=-1;
       if(flatfs<0){ flatfs=config_advanced("PS3_RSX_FLATFS")?1:0;
@@ -1750,11 +1760,12 @@ static VkPipeline pipe_get(int mask,uint32_t prim, uint32_t attr_present_mask, c
     same=hash_u32s((const uint32_t*)vb,nva*sizeof vb[0]/4,same);
     same=hash_u32s((const uint32_t*)va,nva*sizeof va[0]/4,same);
     VkPipeline pipe=VK_NULL_HANDLE;
-    int kept=0;
+    int kept=0, job=0;
     for(int i=0;i<g_npipe;i++) if(g_pipe[i].same==same){
-        pipe=g_pipe[i].pipe; kept=g_pipe[i].kept; break;
+        pipe=g_pipe[i].pipe; kept=g_pipe[i].kept; job=g_pipe[i].job; break;
     }
     if(!pipe){ pipe=ahead_same(same); kept=pipe!=VK_NULL_HANDLE; }
+    if(!pipe){ pipe=library_link(&desc,vs_spv,(uint32_t)nvs,fs_spv,(uint32_t)nfs,&job); kept=pipe!=VK_NULL_HANDLE; }
     if(!pipe){
         VkShaderModule vm=make_module(vs_spv,nvs), fm=make_module(fs_spv,nfs);
         if(!vm||!fm) return VK_NULL_HANDLE;
@@ -1770,7 +1781,7 @@ static VkPipeline pipe_get(int mask,uint32_t prim, uint32_t attr_present_mask, c
     g_pipe[slot].key=h; g_pipe[slot].same=same; g_pipe[slot].pipe=pipe;
     g_pipe[slot].used_attrs=used; g_pipe[slot].tex_used=meta.tex_used;
     g_pipe[slot].vtex_used=vtexu; g_pipe[slot].nconst=meta.nconst;
-    g_pipe[slot].last_use=++g_pipe_clock; g_pipe[slot].kept=kept;
+    g_pipe[slot].last_use=++g_pipe_clock; g_pipe[slot].kept=kept; g_pipe[slot].job=job;
     g_pipe[slot].next=g_pipe_head[buck]; g_pipe_head[buck]=slot+1;
     *out_used_attrs=used;
     *out_tex_used=meta.tex_used;
@@ -3007,7 +3018,9 @@ void rsxd_end(void){
     uint32_t fpcoff=uoff, fpcsz=16;
     if(nfpc){
         static float fpc[4096][4];
-        uint32_t n=fp_consts(fpc,(uint32_t)(sizeof fpc/sizeof fpc[0]));
+        uint32_t n=fp_consts(fpc,(uint32_t)(sizeof fpc/sizeof fpc[0])-1);
+        if(g_rsx.alpha_test&&g_rsx.alpha_func>=0x200&&g_rsx.alpha_func<=0x206){
+            memset(fpc[n],0,16); fpc[n++][0]=(float)(g_rsx.alpha_ref&0xff)/255.0f; }
         if(n!=nfpc){ static int wn6; if(wn6++<8)
             fprintf(stderr,"[RSXD] fp constants: collected %u, module wants %u "
                     "- the two ucode walks disagree\n",n,nfpc); }

@@ -38,6 +38,7 @@ float             rsxvk_max_anisotropy(void);
 VkQueue           rsxvk_queue(void);
 uint32_t          rsxvk_qfam(void);
 int               rsxvk_vr(void);
+int               rsxvk_have_libraries(void);
 void rsxvk_present_image(VkImage img, VkRect2D part, uint32_t shape_w, uint32_t shape_h);
 #endif
 

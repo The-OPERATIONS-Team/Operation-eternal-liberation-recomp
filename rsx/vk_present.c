@@ -25,6 +25,7 @@ static VkDevice         g_dev;
 static uint32_t         g_qfam;
 static VkQueue          g_q;
 static int              g_mirror_clamp;
+static int              g_libraries;
 static int g_have_bc;
 static float            g_point_size_max=1.0f;
 static float            g_max_anisotropy=1.0f;
@@ -328,33 +329,56 @@ int rsxvk_init(void){
     float prio[2]={1.0f,1.0f};
     VkDeviceQueueCreateInfo qci={ .sType=VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,
         .queueFamilyIndex=g_qfam, .queueCount=vr?headset_queue_count():1, .pQueuePriorities=prio };
-    const char* devext[4]={ VK_KHR_SWAPCHAIN_EXTENSION_NAME }; uint32_t ndevext=1;
+    const char* devext[6]={ VK_KHR_SWAPCHAIN_EXTENSION_NAME }; uint32_t ndevext=1;
+    int have_library=0, have_graphics=0;
     { uint32_t ne=0;
       if(!vkEnumerateDeviceExtensionProperties(g_pdev,NULL,&ne,NULL)&&ne){
           VkExtensionProperties* ep=(VkExtensionProperties*)malloc(ne*sizeof *ep);
-          if(ep&&!vkEnumerateDeviceExtensionProperties(g_pdev,NULL,&ne,ep)){
-              for(uint32_t i=0;i<ne;i++)
-                  if(!strcmp(ep[i].extensionName,
-                             VK_KHR_SAMPLER_MIRROR_CLAMP_TO_EDGE_EXTENSION_NAME)){
+          if(ep&&!vkEnumerateDeviceExtensionProperties(g_pdev,NULL,&ne,ep))
+              for(uint32_t i=0;i<ne;i++){
+                  const char* name=ep[i].extensionName;
+                  if(!strcmp(name,VK_KHR_SAMPLER_MIRROR_CLAMP_TO_EDGE_EXTENSION_NAME)){
                       devext[ndevext++]=VK_KHR_SAMPLER_MIRROR_CLAMP_TO_EDGE_EXTENSION_NAME;
-                      g_mirror_clamp=1; break; } }
+                      g_mirror_clamp=1;
+                  } else if(!strcmp(name,VK_KHR_PIPELINE_LIBRARY_EXTENSION_NAME)) have_library=1;
+                  else if(!strcmp(name,VK_EXT_GRAPHICS_PIPELINE_LIBRARY_EXTENSION_NAME)) have_graphics=1;
+              }
           free(ep); } }
+    VkPhysicalDeviceGraphicsPipelineLibraryFeaturesEXT library={
+        .sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_GRAPHICS_PIPELINE_LIBRARY_FEATURES_EXT };
+    if(have_library&&have_graphics&&device_properties.apiVersion>=VK_API_VERSION_1_1){
+        VkPhysicalDeviceFeatures2 asked={ .sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2,.pNext=&library };
+        VkPhysicalDeviceGraphicsPipelineLibraryPropertiesEXT limits={
+            .sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_GRAPHICS_PIPELINE_LIBRARY_PROPERTIES_EXT };
+        VkPhysicalDeviceProperties2 told={ .sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2,.pNext=&limits };
+        vkGetPhysicalDeviceFeatures2(g_pdev,&asked);
+        vkGetPhysicalDeviceProperties2(g_pdev,&told);
+        g_libraries=library.graphicsPipelineLibrary&&limits.graphicsPipelineLibraryFastLinking&&
+                    limits.graphicsPipelineLibraryIndependentInterpolationDecoration;
+    }
+    if(g_libraries){
+        devext[ndevext++]=VK_KHR_PIPELINE_LIBRARY_EXTENSION_NAME;
+        devext[ndevext++]=VK_EXT_GRAPHICS_PIPELINE_LIBRARY_EXTENSION_NAME;
+    }
+    fprintf(stderr,"[RSXVK] pipeline libraries %s\n",g_libraries?"on":"not available");
     if(!g_mirror_clamp)
         fprintf(stderr,"[RSXVK] no VK_KHR_sampler_mirror_clamp_to_edge - GCM "
                        "MIRROR_ONCE wrap modes degrade to clamp\n");
     VkDeviceCreateInfo dci={ .sType=VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
+        .pNext=g_libraries?&library:NULL,
         .queueCreateInfoCount=1, .pQueueCreateInfos=&qci,
         .pEnabledFeatures=&enabled_features,
         .enabledExtensionCount=ndevext, .ppEnabledExtensionNames=devext };
     VkPhysicalDeviceMultiviewFeatures views={ .sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MULTIVIEW_FEATURES,
         .multiview=VK_TRUE };
     if(vr){
+        views.pNext=(void*)dci.pNext;
         dci.pNext=&views;
         enabled_features.shaderClipDistance=VK_TRUE;
         if(!xr_create_device(g_pdev,&dci,&g_dev)){
             xr_give_up("Session failed");
             g_dev=VK_NULL_HANDLE;
-            dci.pNext=NULL;
+            dci.pNext=views.pNext;
             enabled_features.shaderClipDistance=VK_FALSE;
             vr=0;
         }
@@ -393,6 +417,7 @@ uint32_t         rsxvk_qfam(void){ return g_qfam; }
 int              rsxvk_have_mirror_clamp(void){ return g_mirror_clamp; }
 int              rsxvk_have_bc(void){ return g_have_bc; }
 int              rsxvk_vr(void){ return g_vr; }
+int              rsxvk_have_libraries(void){ return g_libraries; }
 
 static void img_barrier(VkCommandBuffer cb, VkImage img,
                         VkImageLayout from, VkImageLayout to,
