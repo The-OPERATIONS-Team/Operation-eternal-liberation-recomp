@@ -140,4 +140,112 @@ fn main() {
             ],
         },
     );
+    let team = Some(Uint8 { value: 0 });
+    let opt = Some(OptParam {
+        r#type: Some(Uint8 { value: 1 }),
+        flag: team,
+        hub_member_id: wrap(0),
+    });
+    let member_data = BinAttr {
+        id: wrap(0x59),
+        data: vec![11, 0, 22],
+    };
+    let room_id = 0x100000002;
+    emit(
+        "create_request",
+        CreateJoinRoomRequest {
+            world_id: 7,
+            max_slot: 4,
+            team_id: team,
+            sig_opt_param: opt,
+            room_member_bin_attr_internal: vec![member_data.clone()],
+            ..Default::default()
+        },
+    );
+    emit(
+        "join_request",
+        JoinRoomRequest {
+            room_id,
+            team_id: team,
+            room_member_bin_attr_internal: vec![member_data.clone()],
+            opt_data: Some(PresenceOptionData {
+                data: vec![1, 0, 3],
+                len: 3,
+            }),
+            ..Default::default()
+        },
+    );
+    let group = RoomGroup {
+        group_id: Some(Uint8 { value: 1 }),
+        with_password: true,
+        label: vec![0, 1, 0, 2, 0, 3, 0, 4],
+        slot_num: 4,
+        cur_group_member_num: 1,
+    };
+    let owner = RoomMemberDataInternal {
+        user_info: Some(UserInfo {
+            np_id: "Owner".into(),
+            online_name: "Pilot".into(),
+            avatar_url: "avatar".into(),
+        }),
+        join_date: 0xff00000001,
+        member_id: 17,
+        team_id: team,
+        room_group: Some(group.clone()),
+        nat_type: Some(Uint8 { value: 2 }),
+        flag_attr: 0x80000000,
+        room_member_bin_attr_internal: vec![RoomMemberBinAttrInternal {
+            update_date: 101,
+            data: Some(member_data),
+        }],
+    };
+    let mut snapshot = RoomDataInternal {
+        server_id: wrap(3),
+        world_id: 7,
+        lobby_id: 0x100000003,
+        room_id,
+        password_slot_mask: 2,
+        max_slot: 4,
+        member_list: vec![owner],
+        owner_id: wrap(17),
+        room_group: vec![group],
+        flag_attr: 4,
+        room_bin_attr_internal: vec![BinAttrInternal {
+            update_date: 0x100000000,
+            update_member_id: wrap(17),
+            data: Some(BinAttr {
+                id: wrap(77),
+                data: vec![2, 1, 0],
+            }),
+        }],
+    };
+    emit(
+        "create_response",
+        CreateRoomResponse {
+            internal: Some(snapshot.clone()),
+            opt_param: opt,
+        },
+    );
+    snapshot.member_list.push(RoomMemberDataInternal {
+        user_info: Some(UserInfo {
+            np_id: "Guest".into(),
+            ..Default::default()
+        }),
+        member_id: 33,
+        ..Default::default()
+    });
+    emit(
+        "join_response",
+        JoinRoomResponse {
+            room_data: Some(snapshot),
+            signaling_data: vec![Matching2SignalingInfo {
+                member_id: wrap(17),
+                addr: Some(SignalingAddr {
+                    ip: vec![127, 0, 0, 2],
+                    port: wrap(3658),
+                }),
+            }],
+            opt_param: opt,
+        },
+    );
 }

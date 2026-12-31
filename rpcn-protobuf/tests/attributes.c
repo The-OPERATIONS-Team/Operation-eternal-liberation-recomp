@@ -175,3 +175,143 @@ void compare_search(void)
     assert(calls == 1);
     puts("PASS search filters, scope, limits, room list, guest bytes and relocations");
 }
+
+static void compare_enter_request(unsigned cmd)
+{
+    uint8_t mem[1024] = {0}, a[512], b[512];
+    const int create = cmd == CREATE_ROOM;
+    const uint32_t p = 16, pair = p + (create ? 92 : 16);
+    Guest g = {mem, sizeof(mem)};
+    context.sole_world = 7;
+    context.signal_callback = 1;
+    PPU_STW(mem, pair, 160);
+    PPU_STW(mem, pair + 4, 1);
+    PPU_STH(mem, 160, 0x59);
+    PPU_STW(mem, 164, 180);
+    PPU_STW(mem, 168, 3);
+    mem[180] = 11;
+    mem[182] = 22;
+    if (create) {
+        PPU_STW(mem, p, 99);
+        PPU_STW(mem, p + 16, 4);
+    } else {
+        PPU_STD(mem, p, UINT64_C(0x100000002));
+        PPU_STW(mem, p + 40, 3);
+        mem[p + 24] = 1;
+        mem[p + 26] = 3;
+    }
+    for (int full = 0; full < 2; ++full) {
+        if (full) {
+            memcpy(mem + 220, "a\0b_____group123", 16);
+            PPU_STW(mem, p + (create ? 56 : 8), 220);
+            PPU_STW(mem, p + (create ? 88 : 12), 228);
+            mem[p + (create ? 100 : 44)] = 2;
+            if (create) {
+                PPU_STD(mem, p + 8, UINT64_C(0x100000003));
+                PPU_STW(mem, p + 20, 0x80000001);
+                for (uint32_t j = 24; j <= 48; j += 8) {
+                    PPU_STW(mem, p + j, j == 32 ? 240 : 160);
+                    PPU_STW(mem, p + j + 4, 1);
+                }
+                PPU_STH(mem, 240, 76);
+                PPU_STW(mem, 244, 42);
+                PPU_STW(mem, p + 60, 256);
+                PPU_STW(mem, p + 64, 1);
+                PPU_STW(mem, 256, 4);
+                mem[260] = mem[269] = 1;
+                memcpy(mem + 261, "group123", 8);
+                PPU_STW(mem, p + 68, 280);
+                PPU_STD(mem, 280, UINT64_C(0x8000000000000001));
+                PPU_STW(mem, p + 72, 300);
+                PPU_STW(mem, p + 76, 1);
+                PPU_STW(mem, p + 80, 340);
+                PPU_STW(mem, p + 84, 1);
+                memcpy(mem + 300, "Allow", 5);
+                memcpy(mem + 340, "Block", 5);
+                PPU_STW(mem, p + 104, 400);
+                mem[400] = 2;
+                mem[401] = 1;
+                PPU_STH(mem, 402, 17);
+            }
+        }
+        PbWriter old = {a, 0, sizeof(a)}, current = {b, 0, sizeof(b)};
+        write_request(&old, cmd, g, p);
+        assert(!old.error && encode_enter_request(rpcn_proto_load(), cmd, &current, g, p));
+        assert(current.size == old.size && !memcmp(a, b, old.size));
+        if (!full) {
+            assert(old.size == (create ? sizeof(create_request) : sizeof(join_request)));
+            assert(!memcmp(a, create ? create_request : join_request, old.size));
+        }
+        current.capacity = old.size - 1;
+        assert(!encode_enter_request(rpcn_proto_load(), cmd, &current, g, p));
+    }
+    PbWriter w = {b, 0, sizeof(b)};
+    PPU_STW(mem, create ? p + 104 : p + 40, create ? 1020 : 17);
+    assert(!encode_enter_request(rpcn_proto_load(), cmd, &w, g, p));
+    context.sole_world = context.signal_callback = 0;
+}
+
+static int32_t __cdecl verify_peers(void* opaque, const RpcnProtoInternalRoom* room)
+{
+    const unsigned cmd = *(unsigned*)opaque;
+    assert(room->owner == 17);
+    assert(room->peer_count == (cmd == JOIN_ROOM));
+    if (room->peer_count) {
+        assert(room->peers[0].id == 17 && room->peers[0].endpoint.port == 3658);
+        assert(!memcmp(room->peers[0].endpoint.ip, (uint8_t[]){127,0,0,2}, 4));
+    }
+    return 1;
+}
+
+static void compare_enter_reply(unsigned cmd, const uint8_t* wire, uint32_t n)
+{
+    const RpcnProtoApi* api = rpcn_proto_load();
+    assert(api->decode_enter(cmd, wire, n, verify_peers, &cmd));
+    uint8_t frame[1024] = {0};
+    assert(n <= sizeof(frame)-5);
+    write_le(frame+1, n, 4);
+    memcpy(frame+5, wire, n);
+    memcpy(context.npid, cmd == CREATE_ROOM ? "Owner" : "Guest", 6);
+    EventData old = {.bytes=calloc(1, REPLY_CAP)};
+    PbField f[2];
+    assert(old.bytes && pb_record((PbView){wire,n}, f, 2));
+    allocate(&old, 4, 4);
+    uint32_t at = allocate(&old, 72, 8);
+    point(&old, 0, at);
+    assert(internal_room(&old, at, f[1].bytes));
+    Request req = {.command=cmd};
+    assert(!decode_reply(&req, frame, n+5));
+    memset(frame, 0xff, sizeof(frame));
+    assert(old.size == req.data.size && old.count == req.data.count);
+    assert(!memcmp(old.bytes, req.data.bytes, old.size));
+    assert(!memcmp(old.pointers, req.data.pointers, old.count * sizeof(uint32_t)));
+    uint32_t me = PPU_LW(req.data.bytes, at+44), owner = PPU_LW(req.data.bytes, at+48);
+    assert(me && owner && (me == owner) == (cmd == CREATE_ROOM));
+    assert(PPU_LH(req.data.bytes, owner+56) == 17);
+    assert(PPU_LH(req.data.bytes, me+56) == (cmd == CREATE_ROOM ? 17 : 33));
+    free(old.bytes);
+    free(req.data.bytes);
+    const LocalMember* m = cached_member(17);
+    assert(m && m->length == 3 && m->payload[0] == 11 && m->payload[2] == 22);
+    EventData failed = {.bytes=calloc(1, REPLY_CAP)};
+    assert(failed.bytes);
+    assert(!api->decode_enter(cmd, wire, n-1, enter_results, &failed));
+    assert(!failed.size);
+    // An overflowing 32-bit member ID would become a different 16-bit peer.
+    const uint8_t bad_id[] = {10, 8, 32, 1, 58, 4, 24, 0x80, 0x80, 4};
+    assert(!api->decode_enter(cmd, bad_id, sizeof(bad_id), verify_peers, &cmd));
+    failed.size = REPLY_CAP - 4;
+    assert(!api->decode_enter(cmd, wire, n, enter_results, &failed));
+    assert(failed.error);
+    free(failed.bytes);
+    assert(cached_member(17) == m && m->length == 3);
+}
+
+void compare_enter(void)
+{
+    compare_enter_request(CREATE_ROOM);
+    compare_enter_request(JOIN_ROOM);
+    compare_enter_reply(CREATE_ROOM, create_response, sizeof(create_response));
+    compare_enter_reply(JOIN_ROOM, join_response, sizeof(join_response));
+    puts("PASS create/join, host and guest pointers, cache, attributes and peer addresses");
+}

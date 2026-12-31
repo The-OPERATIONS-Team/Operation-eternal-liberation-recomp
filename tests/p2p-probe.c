@@ -214,6 +214,7 @@ static void exchange(uint64_t room, int host, int fd)
 int main(int argc, char** argv)
 {
     assert((argc == 2 || argc == 3) && config_load());
+    const int private_room = argc == 3 && !strcmp(argv[2], "password");
     setvbuf(stdout,NULL,_IONBF,0);
     rpcn_start();
     for (int i=0; i<500 && rpcn_status()==RPCN_CONNECTING; i++) Sleep(20);
@@ -280,12 +281,19 @@ int main(int argc, char** argv)
         PPU_STW(guest,0x224,1);
         PPU_STH(guest,0x400,0x4c);
         PPU_STW(guest,0x404,42);
-        if (argc == 2) PPU_STW(guest,0x268,0x480);
+        if (argc == 2 || private_room) PPU_STW(guest,0x268,0x480);
+        if (private_room) {
+            memcpy(guest+0x4b0,"testRoom",8);
+            PPU_STW(guest,0x238,0x4b0);
+            PPU_STW(guest,0x244,0x4c0);
+            PPU_STD(guest,0x4c0,UINT64_C(0x7000000000000000));
+        }
         guest[0x480]=1;
         request("CreateJoinRoom"); event(0x101);
         unsigned internal=PPU_LW(guest,0x1000);
         room=PPU_LD(guest,internal+16);
         assert(room && PPU_LW(guest,internal+40)==1 && PPU_LW(guest,internal+44));
+        assert(PPU_LW(guest,internal+44)==PPU_LW(guest,internal+48));
         printf("host ready %llu\n",(unsigned long long)room);
         search_exchange(1);
         assert(event(0x1101).room==room);
@@ -325,11 +333,17 @@ int main(int argc, char** argv)
         PPU_STD(guest,0x200,room);
         PPU_STW(guest,0x210,0x490);
         PPU_STW(guest,0x214,1);
+        if (private_room) {
+            memcpy(guest+0x4b0,"testRoom",8);
+            PPU_STW(guest,0x208,0x4b0);
+        }
         PPU_STW(guest,0x4a0,222);
         request("JoinRoom"); event(0x102);
         unsigned internal=PPU_LW(guest,0x1000);
         assert(PPU_LD(guest,internal+16)==room);
         assert(PPU_LW(guest,internal+40)==2 && PPU_LW(guest,internal+44) && PPU_LW(guest,internal+48));
+        assert(PPU_LW(guest,internal+44)!=PPU_LW(guest,internal+48));
+        if (private_room) assert(PPU_LD(guest,internal+24)==UINT64_C(0x7000000000000000));
         assert(!signal_call("sceNpSignalingDeactivateConnection",conn,0,0));
         exchange(room,0,fd);
         request("GetRoomDataInternal"); event(0x10a);

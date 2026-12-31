@@ -3,7 +3,7 @@ import os, sys, tempfile
 import hashlib, secrets, socket, ssl, struct, subprocess, time
 from pathlib import Path
 if len(sys.argv) not in (3, 4):
-    sys.exit("Usage: test-p2p.py RPCN_DIRECTORY PROBE_EXE [default-mesh]")
+    sys.exit("Usage: test-p2p.py RPCN_DIRECTORY PROBE_EXE [default-mesh|password]")
 rpcn=Path(sys.argv[1]).resolve()
 exe=Path(sys.argv[2]).resolve()
 dll = os.environ.get('RPCN_TEST_DLL')
@@ -92,7 +92,7 @@ try:
     for _ in range(100):
         logs = [(base/f'{directory.name}.log').read_text() for _, directory in probes]
         if all('datagram peer ready' in output for output in logs):
-            marker = 'Protobuf DLL ABI 3 loaded' if dll else 'rpcn-protobuf.dll unavailable'
+            marker = 'Protobuf DLL ABI 4 loaded' if dll else 'rpcn-protobuf.dll unavailable'
             assert all(marker in output for output in logs), logs
             break
         assert all(proc.poll() is None for proc, _ in probes), '\n'.join(logs)

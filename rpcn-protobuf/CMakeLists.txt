@@ -37,12 +37,12 @@ add_custom_command(OUTPUT np2_structs.pb.cc np2_structs.pb.h
 add_library(rpcn-schema STATIC np2_structs.pb.cc np2_structs.pb.h)
 target_include_directories(rpcn-schema PUBLIC "${CMAKE_CURRENT_BINARY_DIR}")
 target_link_libraries(rpcn-schema PUBLIC protobuf::libprotobuf-lite utf8_validity)
-add_library(rpcn-protobuf SHARED src/exports.cpp src/search.cpp)
+add_library(rpcn-protobuf SHARED src/exports.cpp src/search.cpp src/enter.cpp)
 # Keep ABI and generated-header dependencies even when Ninja cannot parse
 # the localized /showIncludes prefix of the installed MSVC language pack.
 set(abi_header "${CMAKE_CURRENT_SOURCE_DIR}/../gen/rpcn_proto.h")
-set_property(SOURCE src/exports.cpp src/search.cpp APPEND PROPERTY OBJECT_DEPENDS
-  "${abi_header}" "${CMAKE_CURRENT_BINARY_DIR}/np2_structs.pb.h")
+set_property(SOURCE src/exports.cpp src/search.cpp src/enter.cpp APPEND PROPERTY OBJECT_DEPENDS
+  "${abi_header}" "${CMAKE_CURRENT_SOURCE_DIR}/src/matching_wire.h" "${CMAKE_CURRENT_BINARY_DIR}/np2_structs.pb.h")
 target_include_directories(rpcn-protobuf PRIVATE ../gen)
 target_link_libraries(rpcn-protobuf PRIVATE rpcn-schema)
 install(TARGETS rpcn-protobuf RUNTIME DESTINATION .)
@@ -70,7 +70,7 @@ if(RPCN_PROTO_TESTS)
       "-Dprobe=$<TARGET_FILE:proto-probe>" "-Dscenario=${scenario}"
       "-Ddll=${dll}" "-Dexpected=${expected}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/run.cmake")
   endfunction()
-  loader_test(valid "$<TARGET_FILE:rpcn-protobuf>" "ABI 3 loaded")
+  loader_test(valid "$<TARGET_FILE:rpcn-protobuf>" "ABI 4 loaded")
   loader_test(missing "" "Win32 126")
   loader_test(x86 "$ENV{SystemRoot}/SysWOW64/version.dll" "Win32 193")
   foreach(mock NO_ENTRY WRONG_ABI SHORT_TABLE NO_DECODER NO_SEARCH)

@@ -1,16 +1,17 @@
 # RPCN 34 Protobuf DLL
 
-This optional Windows x64 module belongs to ACI-CN-Recomp. Stage 05A loads
-ABI 3 before the RPCN worker starts. The DLL handles command 27 replies,
-notification 12 and both directions of command 17 (SearchRoom). The other
+This optional Windows x64 module belongs to ACI-CN-Recomp. Stage 05B loads
+ABI 4 before the RPCN worker starts. The DLL handles command 27 replies,
+notification 12 and both directions of commands 14 (CreateJoinRoom),
+15 (JoinRoom) and 17 (SearchRoom). The other
 Matching2 messages and TUS still use the game's C codecs. Deploy game.exe
 and rpcn-protobuf.dll together. No configuration changes are needed.
 
-If the DLL is missing or incompatible (including ABI 1 and 2), signaling and
-room search use the legacy C codecs for the process lifetime. A rejected
+If the DLL is missing or incompatible (including ABI 1 to 3), signaling,
+search, create and join use the legacy C codecs for the process lifetime. A rejected
 message does not trigger a second decode or network request.
 
-Search request buffers belong to the caller. The search result sink runs
+Matching request buffers belong to the caller. Each result sink runs
 synchronously and must copy all required room data before returning. The
 game owns the big-endian event storage and guest pointer relocation table.
 
@@ -85,3 +86,16 @@ git diff --no-index --ignore-cr-at-eol rpcn-protobuf/tests/fixtures.h Build/Temp
 ~~~
 
 Review differences before replacing the reference samples.
+
+
+## Create and join tests
+
+Stage 05B compares commands 14 and 15 with prost fixtures and the original C
+codec, including member snapshots, host and local pointers, group labels,
+attributes and peer endpoints. Field 2 carries signaling options on create
+and peer addresses on join. Only join may initiate peer connections from
+that field. The C path publishes the cache after guest allocation succeeds.
+
+Use the disposable server and probe described in the migration document.
+Pass password as the final argument to tests/test-p2p.py to reserve the
+three remaining slots in a four-player room and join with a synthetic password.

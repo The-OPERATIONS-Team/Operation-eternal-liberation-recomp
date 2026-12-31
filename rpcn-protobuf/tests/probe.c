@@ -34,5 +34,10 @@ int main(int argc, char** argv)
     if (api->encode_search(&search, buf, sizeof(buf)) != 2 || buf[0] != 16 || buf[1] != 1)
         return 11;
     if (api->decode_search(search_response, sizeof(search_response), NULL, NULL)) return 12;
+    RpcnProtoEnter enter = {0};
+    enter.room = 1;
+    if (api->encode_enter(RPCN_PROTO_JOIN, &enter, buf, sizeof(buf)) != 4 ||
+        buf[0] != 8 || buf[1] != 1 || buf[2] != 50 || buf[3] != 0) return 13;
+    if (api->encode_enter(999, &enter, buf, sizeof(buf)) != -1) return 14;
     return 0;
 }

@@ -6,6 +6,7 @@
 
 void compare_attributes(RoundTrip round_trip);
 void compare_search(void);
+void compare_enter(void);
 
 static void check_endpoint(const uint8_t* bytes, uint32_t size, uint16_t expected)
 {
@@ -145,6 +146,7 @@ int wmain(int argc, wchar_t** argv)
     CloseHandle(start);
     check_frames();
     compare_search();
+    compare_enter();
     check_helper_udp();
     // Reverse the field order and cover every representable guest port.
     for (uint32_t port = 0; port <= UINT16_MAX; ++port) {

@@ -7,7 +7,7 @@
 extern "C" {
 #endif
 
-#define RPCN_PROTO_ABI 3u
+#define RPCN_PROTO_ABI 4u
 /* RPCN body capacities include status (replies only) and length prefix. */
 enum { RPCN_SIGNAL_REPLY_MAX = 256, RPCN_NOTIFICATION_MAX = 65536 };
 #define RPCN_PROTO_ENTRY "rpcn_proto_get_api"
@@ -20,7 +20,7 @@ typedef struct {
 } RpcnProtoEndpoint;
 
 enum { RPCN_PROTO_ITEMS = 64, RPCN_PROTO_BIN_MAX = 1024,
-       RPCN_SEARCH_REQUEST_MAX = 32768 - 16, RPCN_SEARCH_REPLY_MAX = 131072 - 5 };
+       RPCN_MATCH_REQUEST_MAX = 32768 - 16, RPCN_MATCH_REPLY_MAX = 131072 - 5 };
 
 typedef struct {
     const uint8_t* data;
@@ -71,6 +71,61 @@ typedef struct {
 typedef int32_t (__cdecl *RpcnProtoRoomSink)(void*, uint32_t start, uint32_t total,
                                            const RpcnProtoRoom*, uint32_t count);
 
+enum { RPCN_PROTO_CREATE = 14, RPCN_PROTO_JOIN = 15 };
+
+typedef struct {
+    uint32_t count;
+    RpcnProtoBinAttr items[RPCN_PROTO_ITEMS];
+} RpcnProtoBins;
+
+typedef struct {
+    uint64_t room, lobby, password_mask;
+    RpcnProtoBytes password, label, presence;
+    uint32_t world, max_slots, flags;
+    uint16_t hub;
+    uint8_t team, has_signal, topology, signal_flags;
+    RpcnProtoBins member, internal, searchable, external;
+    uint32_t int_count, group_count, allowed_count, blocked_count;
+    RpcnProtoIntAttr ints[RPCN_PROTO_ITEMS];
+    RpcnProtoGroup groups[RPCN_PROTO_ITEMS];
+    RpcnProtoBytes allowed[RPCN_PROTO_ITEMS], blocked[RPCN_PROTO_ITEMS];
+} RpcnProtoEnter;
+
+typedef struct {
+    RpcnProtoBytes bytes;
+    uint64_t updated;
+    uint16_t id, author;
+} RpcnProtoInternalAttr;
+
+typedef struct {
+    RpcnProtoBytes npid, name, avatar;
+    RpcnProtoGroup group;
+    uint64_t joined;
+    uint32_t flags, attr_count;
+    uint16_t id;
+    uint8_t team, nat, has_group;
+    RpcnProtoInternalAttr attrs[RPCN_PROTO_ITEMS];
+} RpcnProtoMember;
+
+typedef struct {
+    RpcnProtoEndpoint endpoint;
+    uint16_t id;
+} RpcnProtoPeer;
+
+typedef struct {
+    uint64_t room, lobby, password_mask;
+    uint32_t world, max_slots, flags;
+    uint16_t server, owner;
+    uint32_t member_count, group_count, attr_count, peer_count;
+    const RpcnProtoMember* members;
+    RpcnProtoGroup groups[RPCN_PROTO_ITEMS];
+    RpcnProtoInternalAttr attrs[RPCN_PROTO_ITEMS];
+    RpcnProtoPeer peers[RPCN_PROTO_ITEMS];
+} RpcnProtoInternalRoom;
+
+/* Room, members and byte ranges remain valid only during the sink call. */
+typedef int32_t (__cdecl *RpcnProtoEnterSink)(void*, const RpcnProtoInternalRoom*);
+
 typedef struct {
     uint32_t abi_version;
     uint32_t struct_size;
@@ -81,6 +136,9 @@ typedef struct {
        Encode returns the byte count (including zero) or -1 on failure. */
     int32_t (__cdecl *encode_search)(const RpcnProtoSearch*, uint8_t*, uint32_t);
     int32_t (__cdecl *decode_search)(const uint8_t*, uint32_t, RpcnProtoRoomSink, void*);
+    /* Commands 14 and 15 use the same framing and return conventions as 17. */
+    int32_t (__cdecl *encode_enter)(uint32_t, const RpcnProtoEnter*, uint8_t*, uint32_t);
+    int32_t (__cdecl *decode_enter)(uint32_t, const uint8_t*, uint32_t, RpcnProtoEnterSink, void*);
 } RpcnProtoApi;
 
 typedef const RpcnProtoApi* (__cdecl *RpcnProtoGetApi)(uint32_t abi_version);

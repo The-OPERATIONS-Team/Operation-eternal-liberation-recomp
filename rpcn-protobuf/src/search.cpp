@@ -1,7 +1,4 @@
-#include "rpcn_proto.h"
-#include "np2_structs.pb.h"
-#include <google/protobuf/io/coded_stream.h>
-#include <google/protobuf/wire_format_lite.h>
+#include "matching_wire.h"
 #include <vector>
 
 int32_t __cdecl encode_search(const RpcnProtoSearch* in, uint8_t* out, uint32_t capacity) noexcept
@@ -36,7 +33,7 @@ int32_t __cdecl encode_search(const RpcnProtoSearch* in, uint8_t* out, uint32_t 
         for (uint32_t i = 0; i < in->id_count; ++i)
             msg.add_attrid()->set_value(in->ids[i]);
         const auto n = msg.ByteSizeLong();
-        if (n > capacity || n > RPCN_SEARCH_REQUEST_MAX) return -1;
+        if (n > capacity || n > RPCN_MATCH_REQUEST_MAX) return -1;
         return msg.SerializeToArray(out, static_cast<int>(n)) ? static_cast<int32_t>(n) : -1;
     } catch (...) {
         return -1;
@@ -44,63 +41,7 @@ int32_t __cdecl encode_search(const RpcnProtoSearch* in, uint8_t* out, uint32_t 
 }
 
 namespace {
-using google::protobuf::io::CodedInputStream;
-using google::protobuf::internal::WireFormatLite;
-
-// Generated uint32 fields lose high bits before their accessors run. Check
-// the original wire width of the PS3 uint8/uint16 wrappers only. Skip all
-// other fields (including opaque binary attributes) via Protobuf Lite.
-enum class Scope { Reply, Room, Group, Attribute, U8, U16 };
-bool check_widths(CodedInputStream& in, Scope scope)
-{
-    using Room = np2_structs::RoomDataExternal;
-    while (in.BytesUntilLimit() > 0) {
-        const auto tag = in.ReadTag();
-        if (!tag) return false;
-        if ((scope == Scope::U8 || scope == Scope::U16) && tag == 8) {
-            const auto start = in.CurrentPosition();
-            uint64_t value;
-            if (!in.ReadVarint64(&value) || in.CurrentPosition() - start > 3 ||
-                value > (scope == Scope::U8 ? UINT8_MAX : UINT16_MAX)) return false;
-            continue;
-        }
-        const auto field = tag >> 3;
-        auto nested = scope;
-        if (scope == Scope::Reply && field == np2_structs::SearchRoomResponse::kRoomsFieldNumber)
-            nested = Scope::Room;
-        else if (scope == Scope::Room) {
-            switch (field) {
-            case Room::kServerIdFieldNumber:
-            case Room::kPublicSlotNumFieldNumber:
-            case Room::kPrivateSlotNumFieldNumber:
-            case Room::kOpenPublicSlotNumFieldNumber:
-            case Room::kMaxSlotFieldNumber:
-            case Room::kOpenPrivateSlotNumFieldNumber:
-            case Room::kCurMemberNumFieldNumber: nested = Scope::U16; break;
-            case Room::kRoomGroupFieldNumber: nested = Scope::Group; break;
-            case Room::kRoomSearchableIntAttrExternalFieldNumber:
-            case Room::kRoomSearchableBinAttrExternalFieldNumber:
-            case Room::kRoomBinAttrExternalFieldNumber: nested = Scope::Attribute; break;
-            }
-        } else if (field == 1 && scope == Scope::Group) nested = Scope::U8;
-        else if (field == 1 && scope == Scope::Attribute) nested = Scope::U16;
-        if (scope == nested) {
-            if (!WireFormatLite::SkipField(&in, tag)) return false;
-        } else {
-            int n;
-            if ((tag & 7) != 2 || !in.ReadVarintSizeAsInt(&n) || n > in.BytesUntilLimit()) return false;
-            const auto prev = in.PushLimit(n);
-            if (!check_widths(in, nested)) return false;
-            in.PopLimit(prev);
-        }
-    }
-    return true;
-}
-
-RpcnProtoBytes view(const std::string& s)
-{
-    return {reinterpret_cast<const uint8_t*>(s.data()), static_cast<uint32_t>(s.size())};
-}
+using matching_wire::view;
 
 bool fill_bins(const google::protobuf::RepeatedPtrField<np2_structs::BinAttr>& attrs,
                RpcnProtoBinAttr* out, uint32_t& count)
@@ -150,13 +91,10 @@ bool fill_room(const np2_structs::RoomDataExternal& r, RpcnProtoRoom& out)
 int32_t __cdecl decode_search(const uint8_t* data, uint32_t size,
                               RpcnProtoRoomSink sink, void* context) noexcept
 {
-    if (!data || !sink || size > RPCN_SEARCH_REPLY_MAX) return 0;
+    if (!data || !sink || size > RPCN_MATCH_REPLY_MAX) return 0;
     try {
         const int n = static_cast<int>(size);
-        CodedInputStream input(data, n);
-        const auto limit = input.PushLimit(n);
-        if (!check_widths(input, Scope::Reply)) return 0;
-        input.PopLimit(limit);
+        if (!matching_wire::valid(data, n, matching_wire::Scope::Reply)) return 0;
         np2_structs::SearchRoomResponse msg;
         if (!msg.ParseFromArray(data, n) || msg.rooms_size() > RPCN_PROTO_ITEMS) return 0;
         std::vector<RpcnProtoRoom> rooms(msg.rooms_size());
