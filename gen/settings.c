@@ -27,6 +27,7 @@ static const Entry table[SETTING_COUNT] = {
     [SETTING_LONG_MISSIONS] = {"Game", "LongMissions", KIND_INTEGER, 0, 1, 0},
     [SETTING_NO_CAMERA_SHAKE] = {"Game", "DisableCameraShake", KIND_INTEGER, 0, 1, 0},
     [SETTING_IGNORE_PENALTY_FILTER] = {"Game", "IgnorePenaltyFilter", KIND_INTEGER, 0, 1, 1},
+    [SETTING_ALLOW_ROOM_REJOIN] = {"Game", "AllowRoomRejoin", KIND_INTEGER, 0, 1, 1},
     [SETTING_SOLO_SORTIE] = {"Game", "SoloSortie", KIND_INTEGER, 0, 1, 1},
     [SETTING_OEL_DEBUG] = {"Game", "OelDebug", KIND_INTEGER, 0, 1, 1},
     [SETTING_CAMPAIGN_CLEARED] = {"Game", "CampaignCleared", KIND_INTEGER, 0, 1, 1},

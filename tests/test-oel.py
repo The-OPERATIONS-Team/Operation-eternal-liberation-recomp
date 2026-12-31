@@ -24,7 +24,7 @@ code += matching[matching.index('static volatile LONG solo_sortie'):matching.ind
 blocks = {}
 for path in Path(sys.argv[1]).glob('ppc_func_*.c'):
     source = path.read_text()
-    if not any(s in source for s in ('ppu_solo_sortie(', 'ppu_oel_debug(', 'ppu_campaign_cleared(', 'ppu_long_missions(')):
+    if not any(s in source for s in ('ppu_solo_sortie(', 'ppu_oel_debug(', 'ppu_campaign_cleared(', 'ppu_long_missions(', 'ppu_allow_room_rejoin(')):
         continue
     for match in re.finditer(r'^loc_([a-f0-9]+):\n +/\* [^\n]+\*/\n(.*?)(?=^loc_|^})', source, re.M | re.S):
         blocks[match[1]] = match[2]
@@ -45,6 +45,10 @@ for pc in ('e19f0','e1190','e1bb4','e1a6c','127530','12759c','127640'):
     block = re.sub(r'sub_\w+\(ctx, base\);', 'ctx->r[3]=0;', blocks[pc])
     code += 'static int check_'+pc+'(void){PPUContext state={0}, *ctx=&state;\n'
     code += block+'return (int)ctx->r[3];}\n'
+# Count dispatches to the original AddLeftRoomParam helper.
+assert 'sub_97288(ctx, base);' in blocks['f0b7c']
+code += 'static int records_departure(void){PPUContext state={0}, *ctx=&state; int calls=0;\n'
+code += blocks['f0b7c'].replace('sub_97288(ctx, base);', '++calls;') + 'return calls;}\n'
 solo = {pc for pc, body in blocks.items() if 'ppu_solo_sortie(' in body}
 assert len(solo) == 22, solo
 code += 'static int minimum(void){PPUContext state={0}, *ctx=&state;\n'
@@ -89,6 +93,7 @@ int main(int argc, char** argv) {
     assert(check_e1bb4()==first && check_e1a6c()==first);
     assert(check_127530()==8*first && check_12759c()==first && check_127640()==first);
     assert(settings_get(SETTING_LONG_MISSIONS)==!first);
+    assert(records_departure()==!first);
     check_solo(first);
     if(!first) return 0;
     assert(timer(0,0)==360 && timer(1,0)==600 && timer(0,1)==-1);
@@ -101,6 +106,14 @@ int main(int argc, char** argv) {
     menu_input(MENU_LEFT);
     assert(timer(0,0)==360 && timer(1,0)==600);
     menu_input(MENU_RIGHT);
+    menu_input(MENU_DOWN);
+    menu_input(MENU_DOWN);
+    menu_input(MENU_DOWN);
+    menu_input(MENU_LEFT);
+    assert(records_departure()==1 && settings_get(SETTING_IGNORE_PENALTY_FILTER));
+    menu_input(MENU_RIGHT);
+    assert(records_departure()==0);
+    menu_input(MENU_LEFT);
     menu_input(MENU_CLOSE);
     assert(!menu_is_open());
 }
@@ -119,6 +132,7 @@ with tempfile.TemporaryDirectory() as temp:
     subprocess.run([exe], cwd=folder, check=True)
     saved = ini.read_text().replace('SoloSortie =\n', '')
     assert 'ShowFps = 1' in saved and 'Fuel = 6' in saved
+    assert 'AllowRoomRejoin = 0' in saved
     ini.write_text(saved.replace('[Game]', '[Game]\nSoloSortie = 0\nCampaignCleared = 0\nOelDebug = 0'))
     subprocess.run([exe, 'reload'], cwd=folder, check=True)
-    print('OEL solo room guards, callbacks, timer paths, F4 controls and config persistence passed')
+    print('OEL solo room guards, rejoin, callbacks, timer paths, F4 controls and config persistence passed')

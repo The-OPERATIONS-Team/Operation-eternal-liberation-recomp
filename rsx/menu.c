@@ -72,6 +72,8 @@ static const Row game_rows[] = {
      "Disable flight camera shake in desktop mode.\nApplies immediately without restarting."},
     {"Ignore Penalty Filter", SETTING_IGNORE_PENALTY_FILTER, LIST(off_on),
      "Search across all penalty ranks on the next search.\nDoes not change your rank or hosted room."},
+    {"Allow Room Rejoin", SETTING_ALLOW_ROOM_REJOIN, LIST(off_on),
+     "Keep rooms searchable after you leave them.\nApplies the next time you leave a room."},
 };
 static const Page pages[] = {
     {"Graphics", LIST(graphics_rows)}, {"VR", LIST(vr_rows)}, {"Game", LIST(game_rows)}

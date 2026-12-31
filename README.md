@@ -121,6 +121,7 @@ A few settings in `config.ini`:
 | `[Game] CampaignCleared` | Report eight campaign clears and both completion flags to scripts (default 1). Set to 0 for actual progress. This does not grant rewards |
 | `[Game] LongMissions` | F4 > Game > 30-Minute Missions. Off (0) by default. Changes apply when the next mission timer initializes. Use the same value on all clients |
 | `[Game] IgnorePenaltyFilter` | F4 > Game > Ignore Penalty Filter. On (1) by default. The next room search includes all penalty ranks. Set to 0 to restore the game's filter. Your rank and hosted room attributes stay unchanged. |
+| `[Game] AllowRoomRejoin` | F4 > Game > Allow Room Rejoin. On (1) by default. Leaving a room no longer adds it to the local exclusion list. Existing entries expire normally. Set to 0 to resume recording departures. |
 | `[Audio] Volume` | Master volume, default `1.0` |
 | `[Input] GamepadForegroundOnly` | `1` requires window focus for gamepads and is the default. `0` allows gamepads to work in the background. Keyboard input always requires focus |
 | `[Video] WindowMode` | `windowed` or `borderless`, which fills the screen. Defaults to `windowed` |
