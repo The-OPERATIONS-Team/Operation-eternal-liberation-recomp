@@ -11,7 +11,7 @@
 int dres_vs(uint32_t* out, int cap);
 int dres_fs(uint32_t* out, int cap, int mode, int layered, int stereo);
 
-enum { LAYER_MENU, LAYER_FPS, LAYER_COUNT, SLOTS = 2, MAX_TARGETS = 8, SHADER_WORDS = 16384, COLOR_SHADER = 3 };
+enum { LAYER_MENU, LAYER_FPS, LAYER_NOTICE, LAYER_COUNT, SLOTS = 2, MAX_TARGETS = 8, SHADER_WORDS = 16384, COLOR_SHADER = 3 };
 
 typedef struct {
     VkBuffer buffer;
@@ -313,7 +313,7 @@ int overlay_record(VkCommandBuffer commands, int slot, uint32_t target, VkRect2D
     int height = (int)picture.extent.height;
     const MenuImage* images[LAYER_COUNT] = {
         menu_image(MENU_FOR_WINDOW, height),
-        settings_get(SETTING_SHOW_FPS) ? menu_fps_image(height) : NULL};
+        settings_get(SETTING_SHOW_FPS) ? menu_fps_image(height) : NULL, menu_notice_image(height)};
     int visible[LAYER_COUNT], any = 0;
     for (int i = 0; i < LAYER_COUNT; i++) any |= visible[i] = upload(commands, slot, &layers[i], images[i]);
     if (!any) return 0;

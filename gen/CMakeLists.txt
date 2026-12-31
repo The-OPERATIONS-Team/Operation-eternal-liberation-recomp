@@ -7,14 +7,16 @@ set_source_files_properties(
   ../rsx/vk_draw.c
   ../rsx/gcm_decode.c
   ../rsx/tex_decode.c
+  ../rsx/texmods.c
   ../rsx/fp_decode.c
   ../rsx/fp_spirv.c
   ../rsx/vp_spirv.c
   ../rsx/spv.c
   ../rsx/vr.c
+  ../rsx/pac.c
   PROPERTIES COMPILE_OPTIONS "-O2")
 set(SHADER_SOURCES ../rsx/fp_decode.c ../rsx/fp_spirv.c ../rsx/spv.c ../rsx/spv.h ../rsx/vp_decode.c ../rsx/vp_spirv.c
-  ../rsx/vk_draw.c ../rsx/vk_ahead.inc ../rsx/vk_vr.inc)
+  ../rsx/vk_draw.c ../rsx/vk_ahead.inc ../rsx/vk_library.inc ../rsx/vk_vr.inc ../rsx/pac.c)
 set(SHADER_STAMP "")
 foreach(file ${SHADER_SOURCES})
   file(SHA1 "${CMAKE_CURRENT_SOURCE_DIR}/${file}" hash)
@@ -106,7 +108,9 @@ add_executable(game
   ../rsx/vp_spirv.c
   ../rsx/fp_spirv.c
   ../rsx/vk_draw.c
+  ../rsx/pac.c
   ../rsx/tex_decode.c
+  ../rsx/texmods.c
   ../rsx/dbg_shaders.c
   ../rsx/dres.c
   ${SPU_CODE}
@@ -337,7 +341,9 @@ add_executable(rsxreplay
   ../rsx/vp_spirv.c
   ../rsx/fp_spirv.c
   ../rsx/vk_draw.c
+  ../rsx/pac.c
   ../rsx/tex_decode.c
+  ../rsx/texmods.c
   ../rsx/dbg_shaders.c
   ../rsx/dres.c
 )
@@ -346,7 +352,7 @@ target_include_directories(rsxreplay PRIVATE "$ENV{VULKAN_SDK}/Include"
 set_property(SOURCE
   ../rsx/capture.c ../rsx/fp_spirv.c ../rsx/gcm_decode.c ../rsx/hprof.c
   ../rsx/ptrace.c ../rsx/replay_main.c ../rsx/statecap.c ../rsx/vk_draw.c
-  ../rsx/vk_present.c ../rsx/vp_spirv.c ../rsx/menu.c ../rsx/overlay.c ../rsx/xr.c
+  ../rsx/vk_present.c ../rsx/vp_spirv.c ../rsx/texmods.c ../rsx/menu.c ../rsx/overlay.c ../rsx/xr.c
   APPEND PROPERTY INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(rsxreplay PRIVATE "$ENV{VULKAN_SDK}/Lib/vulkan-1.lib"
   "${RSX_SDL3_ROOT}/lib/x64/SDL3.lib" user32 gdi32 advapi32)

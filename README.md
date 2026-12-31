@@ -12,7 +12,7 @@ No game code or data is in this repository. You need your own copy of the game a
 
 - The campaign boots, plays and moves between missions.
 - Renders at the game's native resolution by default, with optional internal resolution scaling.
-- Shaders are converted the first time they are used, so expect small hitches in new scenes. The game remembers them and prepares them in the background the next time it starts.
+- On the first start, the game's shaders are prepared in the background from `DATA00.PAC`, which takes about half a minute. Expect small hitches until then. Later starts load them from the `cache` folder. This needs a graphics driver with pipeline library support. Without it, shaders are converted the first time they are used.
 - Progress is not saved between sessions yet.
 - Multiplayer modes don't work.
 - Windows only.
@@ -108,8 +108,9 @@ Controllers work through XInput and SDL3, so Xbox pads and a DualShock 4 both wo
 | Enter | Start |
 | Backspace | Select |
 | F4 | Settings menu |
+| F5 | Reload [replacement textures](#texture-replacement) |
 
-Press F4 to open the settings menu. It changes the display mode, vertical sync, resolution, frame rate limit, anisotropic filtering, VR settings and the mission timer while the game runs, and saves them to `config.ini` when you close it. Use the arrow keys, the mouse or a controller. The game keeps running behind the menu but does not receive your input.
+Press F4 to open the settings menu. It changes the display mode, vertical sync, resolution, frame rate limit, anisotropic filtering, VR settings, the mission timer and texture replacement while the game runs, and saves them to `config.ini` when you close it. Use the arrow keys, the mouse or a controller. The game keeps running behind the menu but does not receive your input.
 
 A few settings in `config.ini`:
 
@@ -130,7 +131,9 @@ A few settings in `config.ini`:
 | `[Video] FrameRateLimit` | Rendered frames per second, from `30` to `240`. Defaults to `30`, which uses the original pacing |
 | `[Video] AnisotropicFiltering` | `1` (off) to `16`. Higher values keep the ground sharp when seen from a low angle |
 | `[Video] ShowFps` | `1` displays the frame rate in the upper right corner |
-| `[Video] PrepareShaders` | `1` prepares the shaders seen in earlier sessions when the game starts and is the default. `0` turns this off |
+| `[Video] PrepareShaders` | `1` prepares the game's shaders in the background and remembers the ones used in earlier sessions. This is the default. `0` turns both off |
+| `[Modding] TextureReplacements` | `1` uses the textures in the `mods` folder. This is the default. See [Texture replacement](#texture-replacement) |
+| `[Modding] DumpTextures` | `1` saves every texture the game uses to `dump\textures`. Defaults to `0` |
 | `[VR] Enabled` | `1` plays on a VR headset. See [VR](#vr) |
 | `[Optimizations] SPU_LL_ADDRESS_WAIT` | Defaults to 1. Set to 0 for the original SPU event and timer waits. |
 | `[Optimizations] SPU_EVENT_LOG` | Defaults to 0. Set to 1 to log sampled SPU events. |
@@ -149,6 +152,21 @@ The `RenderScale` multiplier applies to GPU render targets in RSX local memory. 
 Set the frame rate limit to 60 to allow up to 60 rendered frames per second. Going from 30 to a higher limit, or back to 30, needs a restart. The game continues to measure simulation time in real seconds. In-game cutscenes and frame-based menu animation use the original 30 FPS timing. The achieved rate depends on the scene, hardware, and Vulkan presentation mode.
 
 F8 writes a full state snapshot to `out/` and F9 starts or stops a gameplay capture that `rsxreplay` can play back. Each capture is saved as its own `out/rec_<date>_<time>.rsxc` file. Both are for debugging.
+
+### Texture replacement
+
+You can replace the game's textures with your own DDS files, at any resolution. Every texture has a 16-digit name made from its contents, which stays the same between sessions.
+
+1. Get the original texture. Press F4, open `Textures` and choose `Browse Textures` to look through the textures on screen and save single ones. `Dump Textures` saves every texture the game uses instead. Both write to `dump\textures` next to `game.exe`.
+2. Edit the file and save it as DDS. BC1 to BC5, BC7, 8-bit RGBA and 8-bit grayscale work.
+3. Put it in `mods\<any name>\textures`, with the same 16 digits at the start of the file name. Subfolders are fine, and so is text after the digits, such as `0123456789ABCDEF_wing.dds`.
+4. Press F5 to show it. F5 also reloads files you edited while the game was running.
+
+If two mods replace the same texture, the one whose folder name comes first in the alphabet is used. The log lists each replacement as it is used and explains why a file was rejected.
+
+Save compressed textures with mipmaps, or they shimmer in the distance. For uncompressed files without mipmaps the game makes them. Large files load in the background, so the original texture can be visible for a moment. Cube maps and textures the game renders itself cannot be replaced.
+
+The name is the XXH64 hash of the largest mipmap level as the game stores it in memory, with `width << 32 | height << 16 | format` as the seed. `format` is the PS3 texture format byte without the unnormalized coordinates bit (`0x40`).
 
 ### VR
 

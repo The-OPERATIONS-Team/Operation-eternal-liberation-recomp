@@ -759,9 +759,10 @@ int fp_translate(const FpProgramSrc* p, uint32_t* out, int cap, FpMeta* meta){
           spvm_d(m,SpvOpDecorate,a,3); }
         iface[nif++]=v_depth;
     }
-    if(nimm){
+    int alpha=p->alpha_func>=0x200&&p->alpha_func<=0x206;
+    if(nimm||alpha){
         uint32_t t_arr=spvm_id(m);
-        { uint32_t a[]={t_arr,m->t_vf[4],spvm_cu(m,(uint32_t)nimm)};
+        { uint32_t a[]={t_arr,m->t_vf[4],spvm_cu(m,(uint32_t)(nimm+alpha))};
           spvm_g(m,SpvOpTypeArray,a,3); }
         { uint32_t a[]={t_arr,SpvDecArrayStride,16}; spvm_d(m,SpvOpDecorate,a,3); }
         uint32_t t_blk=spvm_id(m);
@@ -1177,9 +1178,12 @@ int fp_translate(const FpProgramSrc* p, uint32_t* out, int cap, FpMeta* meta){
           uint32_t g=spvm_cf4(m,0.0f,1.0f,0.0f,1.0f);
           col=spvb_ext3(m,m->t_vf[4],GlslFMix,col,g,spvm_cf4(m,0.5f,0.5f,0.5f,0.5f));
       }
-      if(p->alpha_func>=0x200&&p->alpha_func<=0x207&&p->alpha_func!=0x207){
+      if(alpha){
           uint32_t av=spvb_extract(m,m->t_f32,col,3);
-          uint32_t rf=spvm_cf(m,(float)(p->alpha_ref&0xff)/255.0f);
+          uint32_t rp=spvm_id(m);
+          { uint32_t ar[]={c->fpc_pv4,rp,c->fpc_var,spvm_ci(m,0),spvm_ci(m,nimm)};
+            spvm_b(m,SpvOpAccessChain,ar,5); }
+          uint32_t rf=spvb_extract(m,m->t_f32,spvb_load(m,m->t_vf[4],rp),0);
           uint32_t pass;
           switch(p->alpha_func){
           case 0x200: { uint32_t id=spvm_id(m);
@@ -1232,7 +1236,7 @@ int fp_translate(const FpProgramSrc* p, uint32_t* out, int cap, FpMeta* meta){
     meta->tex_used=c->tex_used;
     meta->kil=c->kil;
     meta->nopersp_attrs=c->nopersp_attrs;
-    meta->nconst=(uint32_t)nimm;
+    meta->nconst=(uint32_t)(nimm+alpha);
     return spvm_finish(m,c->entry,SpvEMFragment,iface,nif,(p->ctrl&0xe)?1:0,out,cap);
 }
 

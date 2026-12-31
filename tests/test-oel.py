@@ -100,6 +100,13 @@ int main(int argc, char** argv) {
     menu_init();
     menu_input(MENU_TOGGLE);
     menu_input(MENU_PREVIOUS);
+    assert(settings_get(SETTING_TEXTURE_REPLACEMENTS) && !settings_get(SETTING_TEXTURE_DUMP));
+    assert(menu_image(MENU_FOR_WINDOW,720)->pixels);
+    menu_input(MENU_LEFT);
+    assert(!settings_get(SETTING_TEXTURE_REPLACEMENTS));
+    menu_input(MENU_RIGHT);
+    assert(settings_get(SETTING_TEXTURE_REPLACEMENTS));
+    menu_input(MENU_PREVIOUS);
     assert(menu_image(MENU_FOR_WINDOW,720)->pixels);
     menu_input(MENU_SELECT);
     assert(timer(0,0)==1800 && timer(1,0)==1800 && timer(0,1)==1800);
@@ -123,7 +130,8 @@ with tempfile.TemporaryDirectory() as temp:
     src, exe, ini = folder/'probe.c', folder/'probe.exe', folder/'config.ini'
     src.write_text(code)
     subprocess.run([sys.argv[2], '-Igen', '-Irsx', '-march=x86-64-v3', src,
-                    'gen/config.c', 'gen/settings.c', 'rsx/menu.c', '-lgdi32', '-luser32',
+                    'gen/config.c', 'gen/settings.c', 'rsx/menu.c', 'rsx/texmods.c',
+                    'rsx/tex_decode.c', '-lgdi32', '-luser32',
                     '-o', exe], cwd=root, check=True)
     initial = '[Game]\nFuel = 6\n[Video]\nShowFps = 1\n'
     ini.write_text(initial)

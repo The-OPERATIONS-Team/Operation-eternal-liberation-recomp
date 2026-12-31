@@ -37,8 +37,20 @@ static uint8_t*   g_ahead_buf;
 static size_t     g_ahead_len, g_ahead_cap, g_ahead_size;
 static char       g_ahead_path[MAX_PATH];
 
-static VkResult pipe_make(const PipeDesc* d, VkShaderModule vm, VkShaderModule fm, VkPipeline* out){
+enum { PART_ALL, PART_INPUT, PART_VERTEX, PART_FRAGMENT, PART_OUTPUT, PART_LINK };
+
+static VkResult pipe_part(const PipeDesc* d, int part, VkShaderModule vm, VkShaderModule fm,
+                          const VkPipeline* parts, VkPipelineCache cache, VkPipeline* out){
+    static const VkGraphicsPipelineLibraryFlagsEXT flags[]={0,
+        VK_GRAPHICS_PIPELINE_LIBRARY_VERTEX_INPUT_INTERFACE_BIT_EXT,
+        VK_GRAPHICS_PIPELINE_LIBRARY_PRE_RASTERIZATION_SHADERS_BIT_EXT,
+        VK_GRAPHICS_PIPELINE_LIBRARY_FRAGMENT_SHADER_BIT_EXT,
+        VK_GRAPHICS_PIPELINE_LIBRARY_FRAGMENT_OUTPUT_INTERFACE_BIT_EXT,0};
     const uint32_t* f=d->fixed;
+    VkGraphicsPipelineLibraryCreateInfoEXT library={.sType=VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_LIBRARY_CREATE_INFO_EXT,
+        .flags=flags[part]};
+    VkPipelineLibraryCreateInfoKHR linked={.sType=VK_STRUCTURE_TYPE_PIPELINE_LIBRARY_CREATE_INFO_KHR,
+        .libraryCount=4,.pLibraries=parts};
     VkPipelineShaderStageCreateInfo stg[2]={
         {.sType=VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
          .stage=VK_SHADER_STAGE_VERTEX_BIT,.module=vm,.pName="main"},
@@ -74,12 +86,17 @@ static VkResult pipe_make(const PipeDesc* d, VkShaderModule vm, VkShaderModule f
     VkPipelineDynamicStateCreateInfo dst={.sType=VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO,
         .dynamicStateCount=f[4]?3:2,.pDynamicStates=dyn};
     VkGraphicsPipelineCreateInfo pci={.sType=VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
-        .stageCount=2,.pStages=stg,.pVertexInputState=&vin,
+        .pNext=part==PART_LINK?(const void*)&linked:part?(const void*)&library:NULL,
+        .flags=part&&part!=PART_LINK?VK_PIPELINE_CREATE_LIBRARY_BIT_KHR:0,
+        .stageCount=part==PART_ALL?2:part==PART_VERTEX||part==PART_FRAGMENT?1:0,.pStages=stg+(part==PART_FRAGMENT),.pVertexInputState=&vin,
         .pInputAssemblyState=&ia,.pViewportState=&vpst,
         .pRasterizationState=&rs,.pMultisampleState=&ms,
         .pDepthStencilState=&ds,.pColorBlendState=&cb,.pDynamicState=&dst,
         .layout=g_playout,.renderPass=(f[17]?g_mask_pass:g_pass)[f[16]&1][f[16]>>1&1],.subpass=0};
-    return vkCreateGraphicsPipelines(g_dev,pipe_cache(),1,&pci,NULL,out);
+    return vkCreateGraphicsPipelines(g_dev,cache,1,&pci,NULL,out);
+}
+static VkResult pipe_make(const PipeDesc* d, VkShaderModule vm, VkShaderModule fm, VkPipeline* out){
+    return pipe_part(d,PART_ALL,vm,fm,0,pipe_cache(),out);
 }
 
 static uint32_t ahead_slot(uint64_t h){ return (uint32_t)(h^(h>>32))*2654435761u>>17; }
@@ -269,6 +286,7 @@ static DWORD WINAPI ahead_loader(LPVOID arg){
     }
     return ahead_worker(NULL);
 }
+static void library_start(void);
 static void ahead_start(void){
     if(g_ahead_on>=0) return;
     const char* e=config_get("Video","PrepareShaders");
@@ -281,6 +299,7 @@ static void ahead_start(void){
     snprintf(g_ahead_path,sizeof g_ahead_path,"cache\\%s_shaders.bin",name);
     InitializeCriticalSection(&g_ahead_lock);
     pipe_cache();
+    library_start();
     HANDLE t=CreateThread(NULL,0,ahead_loader,NULL,CREATE_SUSPENDED,NULL);
     if(t){ SetThreadPriority(t,THREAD_PRIORITY_BELOW_NORMAL); ResumeThread(t); CloseHandle(t); }
     else g_ahead_on=0;
