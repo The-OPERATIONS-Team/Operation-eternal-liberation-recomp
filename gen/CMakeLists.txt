@@ -7,6 +7,7 @@ set_source_files_properties(
   ../rsx/vk_draw.c
   ../rsx/gcm_decode.c
   ../rsx/tex_decode.c
+  ../rsx/texmods.c
   ../rsx/fp_decode.c
   ../rsx/fp_spirv.c
   ../rsx/vp_spirv.c
@@ -108,6 +109,7 @@ add_executable(game
   ../rsx/vk_draw.c
   ../rsx/pac.c
   ../rsx/tex_decode.c
+  ../rsx/texmods.c
   ../rsx/dbg_shaders.c
   ../rsx/dres.c
   ${SPU_CODE}
@@ -328,6 +330,7 @@ add_executable(rsxreplay
   ../rsx/vk_draw.c
   ../rsx/pac.c
   ../rsx/tex_decode.c
+  ../rsx/texmods.c
   ../rsx/dbg_shaders.c
   ../rsx/dres.c
 )
@@ -336,7 +339,7 @@ target_include_directories(rsxreplay PRIVATE "$ENV{VULKAN_SDK}/Include"
 set_property(SOURCE
   ../rsx/capture.c ../rsx/fp_spirv.c ../rsx/gcm_decode.c ../rsx/hprof.c
   ../rsx/ptrace.c ../rsx/replay_main.c ../rsx/statecap.c ../rsx/vk_draw.c
-  ../rsx/vk_present.c ../rsx/vp_spirv.c ../rsx/menu.c ../rsx/overlay.c ../rsx/xr.c
+  ../rsx/vk_present.c ../rsx/vp_spirv.c ../rsx/texmods.c ../rsx/menu.c ../rsx/overlay.c ../rsx/xr.c
   APPEND PROPERTY INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(rsxreplay PRIVATE "$ENV{VULKAN_SDK}/Lib/vulkan-1.lib"
   "${RSX_SDL3_ROOT}/lib/x64/SDL3.lib" user32 gdi32 advapi32)

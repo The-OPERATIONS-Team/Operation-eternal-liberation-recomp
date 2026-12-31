@@ -10,6 +10,7 @@
 #include "fp_spirv.h"
 #include "fp_decode.h"
 #include "tex_decode.h"
+#include "texmods.h"
 #include "capture.h"
 #include "statecap.h"
 #include "vr.h"
@@ -219,6 +220,10 @@ typedef struct {
     uint64_t bytes;
     uint64_t checked;
     int      hnext;
+    uint64_t content, since;
+    uint32_t art_w, art_h;
+    uint8_t  replaced, single, waiting, dumped, game_levels;
+    int8_t   finer;
 } Tex;
 #define NTEX 1024
 static Tex g_tex[NTEX];
@@ -438,7 +443,7 @@ static VkPipelineStageFlags stages_for(VkAccessFlags a, int is_src){
 }
 
 static int make_img_tex(uint32_t w, uint32_t h, uint32_t d, uint32_t nmip,
-                        int type, VkFormat fmt, VkImage* img,
+                        int type, VkFormat fmt, VkComponentMapping map, VkImage* img,
                         VkDeviceMemory* mem, VkImageView* view);
 
 static void img_barrier1(VkImage img, VkImageAspectFlags aspect,
@@ -466,6 +471,7 @@ static VkImageViewType flat_view_type(void){
 
 static CRITICAL_SECTION g_translate_lock;
 static void ahead_start(void);
+static void tex_mods_start(void);
 static int draw_up(void){
     if(g_up) return g_up>0;
     if(!rsxvk_init()){ g_up=-1; return 0; }
@@ -689,7 +695,7 @@ static int draw_up(void){
       VkDeviceMemory* mems[2]={&g_white_c_mem,&g_white_3d_mem};
       VkImageView* views[2]={&g_white_view_c,&g_white_view_3d};
       for(int k=0;k<2;k++){
-        if(!make_img_tex(1,1,1,1,types[k],VK_FORMAT_B8G8R8A8_UNORM,
+        if(!make_img_tex(1,1,1,1,types[k],VK_FORMAT_B8G8R8A8_UNORM,(VkComponentMapping){0},
                          imgs[k],mems[k],views[k])) return 0;
         uint32_t layers=(types[k]==FP_TEX_CUBE)?6u:1u;
         VkCommandBufferBeginInfo bi2={.sType=VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
@@ -724,6 +730,7 @@ static int draw_up(void){
       } }
 
     g_up=1;
+    tex_mods_start();
     InitializeCriticalSection(&g_translate_lock);
     ahead_start();
     fprintf(stderr,"[RSXD] draw path up\n");
@@ -880,7 +887,7 @@ static int make_img(uint32_t w, uint32_t h, VkFormat fmt, VkImageUsageFlags use,
     return make_img_layers(w,h,1,VK_IMAGE_VIEW_TYPE_2D,fmt,use,aspect,img,mem,view);
 }
 static int make_img_tex(uint32_t w, uint32_t h, uint32_t d, uint32_t nmip,
-                        int type, VkFormat fmt, VkImage* img,
+                        int type, VkFormat fmt, VkComponentMapping map, VkImage* img,
                         VkDeviceMemory* mem, VkImageView* view){
     if(!nmip) nmip=1;
     if(!d) d=1;
@@ -892,7 +899,7 @@ static int make_img_tex(uint32_t w, uint32_t h, uint32_t d, uint32_t nmip,
         .extent={w,h,vol?d:1},
         .mipLevels=nmip,.arrayLayers=layers,.samples=1,
         .tiling=VK_IMAGE_TILING_OPTIMAL,
-        .usage=VK_IMAGE_USAGE_SAMPLED_BIT|VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+        .usage=VK_IMAGE_USAGE_SAMPLED_BIT|VK_IMAGE_USAGE_TRANSFER_DST_BIT|VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
         .initialLayout=VK_IMAGE_LAYOUT_UNDEFINED};
     if(vkCreateImage(g_dev,&ici,NULL,img)) return 0;
     VkMemoryRequirements mr; vkGetImageMemoryRequirements(g_dev,*img,&mr);
@@ -903,7 +910,7 @@ static int make_img_tex(uint32_t w, uint32_t h, uint32_t d, uint32_t nmip,
     if(vkAllocateMemory(g_dev,&mai,NULL,mem)) return 0;
     if(vkBindImageMemory(g_dev,*img,*mem,0)) return 0;
     VkImageViewCreateInfo vci={.sType=VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
-        .image=*img,
+        .image=*img,.components=map,
         .viewType=cube?VK_IMAGE_VIEW_TYPE_CUBE
                  :vol ?VK_IMAGE_VIEW_TYPE_3D:flat_view_type(),
         .format=fmt,
@@ -1813,7 +1820,7 @@ static VkSamplerAddressMode wrapmode(uint32_t g){
     default: return VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
     }
 }
-static VkSampler sampler_get(uint32_t unit, uint32_t nmip, int shadow){
+static VkSampler sampler_get(uint32_t unit, uint32_t nmip, int shadow, int finer){
     uint32_t filt=g_rsx.tex[unit].filter, addr=g_rsx.tex[unit].address;
     uint32_t mag=(filt>>24)&0xf, min=(filt>>16)&0xf;
     uint32_t ws=addr&0xf, wt=(addr>>8)&0xf;
@@ -1836,7 +1843,12 @@ static VkSampler sampler_get(uint32_t unit, uint32_t nmip, int shadow){
       if(mln>=0&&!shadow&&nmip>1){ lod_min=(float)mln;
           if(lod_min>lod_max) lod_min=lod_max; } }
     uint32_t lodbits=(shadow||!(ctl0>>31))?0u:((ctl0>>7)&0xffffff);
-    uint64_t key=((uint64_t)lodbits<<32)|
+    int blend=finer>0&&nmip<2;
+    if(finer){
+        if(lod_min>0.0f) lod_min=fmaxf(lod_min+finer,0.0f);
+        lod_max=fmaxf(lod_max+finer,0.0f);
+    }
+    uint64_t key=((uint64_t)(finer&15)<<56)|((uint64_t)lodbits<<32)|
                  (bsel<<20)|(nmip<<22)|(mag<<12)|(min<<8)|(ws<<4)|wt;
     float aniso=(float)g_aniso_setting;
     if(aniso>rsxvk_max_anisotropy()) aniso=rsxvk_max_anisotropy();
@@ -1850,7 +1862,7 @@ static VkSampler sampler_get(uint32_t unit, uint32_t nmip, int shadow){
     VkSamplerCreateInfo sci={.sType=VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
         .magFilter=(mag==1)?VK_FILTER_NEAREST:VK_FILTER_LINEAR,
         .minFilter=(min==1||min==3||min==5)?VK_FILTER_NEAREST:VK_FILTER_LINEAR,
-        .mipmapMode=(min==5||min==6)?VK_SAMPLER_MIPMAP_MODE_LINEAR
+        .mipmapMode=(blend||min==5||min==6)?VK_SAMPLER_MIPMAP_MODE_LINEAR
                                     :VK_SAMPLER_MIPMAP_MODE_NEAREST,
         .addressModeU=wrapmode(ws),.addressModeV=wrapmode(wt),
         .addressModeW=VK_SAMPLER_ADDRESS_MODE_REPEAT,
@@ -1984,16 +1996,17 @@ static void tex_free(Tex* x){
 }
 static void tex_retire(void){
     if(g_up<=0) return;
-    uint64_t tot=0; int live=0;
+    uint64_t tot=0, modded=0; int live=0;
     for(int i=0;i<NTEX;i++){ Tex* c=&g_tex[i];
         if(!c->img) continue;
         tot+=c->bytes;
+        if(c->replaced) modded+=c->bytes;
         if(tex_live(c)) live++; }
     { static int hi; if(live>hi){ hi=live;
         fprintf(stderr,"[RSXD] texture working set %d/%d slots, %llu MB"
                 " (frame %llu)\n",live,NTEX,(unsigned long long)(tot>>20),
                 (unsigned long long)g_frame); } }
-    static uint64_t cap;
+    static uint64_t cap, spare;
     if(!cap){
         const char* e=config_advanced("PS3_RSX_TEXMB");
         if(e&&atoi(e)>0) cap=(uint64_t)atoi(e)<<20;
@@ -2007,13 +2020,15 @@ static void tex_retire(void){
             cap=(uint64_t)heap*45/100;
             if(cap<(512ull<<20)) cap=512ull<<20;
             if(cap>(2048ull<<20)) cap=2048ull<<20;
+            if(heap*3/4>cap) spare=heap*3/4-cap;
         }
         fprintf(stderr,"[RSXD] texture cache: %d slots, %llu MB budget\n",
                 NTEX,(unsigned long long)(cap>>20));
     }
-    if(tot<=cap) return;
+    uint64_t limit=cap+(modded<spare?modded:spare);
+    if(tot<=limit) return;
     cmd_submit();
-    while(tot>cap){
+    while(tot>limit){
         Tex* v=0;
         for(int i=0;i<NTEX;i++){ Tex* c=&g_tex[i];
             if(!c->img||tex_live(c)) continue;
@@ -2063,6 +2078,17 @@ static VkFormat tex_native_fmt(uint32_t fmt, int type){
     return ok[k]?f:VK_FORMAT_UNDEFINED;
 }
 
+static uint32_t tex_levels(uint32_t fmtw, uint32_t w, uint32_t h, uint32_t depth){
+    uint32_t nmip=(fmtw>>16)&0xff, maxlev=1, d=(w>h)?w:h;
+    if(GCM_TEX_LN((fmtw>>8)&0xff)) return 1;
+    if(depth>d) d=depth;
+    while(d>1){ d>>=1; maxlev++; }
+    if(nmip<1) nmip=1;
+    return nmip>maxlev?maxlev:nmip;
+}
+
+#include "vk_texmods.inc"
+
 static Tex* tex_get(uint32_t unit){
     RsxTexture* t=&g_rsx.tex[unit];
     if(!(t->control0>>31)){ static int wnd; if(wnd++<16)
@@ -2095,13 +2121,7 @@ static Tex* tex_get(uint32_t unit){
         return 0; }
     uint32_t bytes = tex_level_bytes(fmt,w,h,depth,pitch);
     if(type==FP_TEX_CUBE) bytes*=6;
-    uint32_t nmip=(fmtw>>16)&0xff;
-    { uint32_t maxlev=1, d=(w>h)?w:h; if(depth>d) d=depth;
-      while(d>1){ d>>=1; maxlev++; }
-      if(nmip<1) nmip=1;
-      if(nmip>maxlev) nmip=maxlev;
-      if(GCM_TEX_LN(fmt)) nmip=1; }
-    if(type==FP_TEX_CUBE&&nmip>1&&GCM_TEX_LN(fmt)) nmip=1;
+    uint32_t nmip=tex_levels(fmtw,w,h,depth);
     uint32_t qh=0; int hashed=0;
     Tex* found=0;
     for(int sl=g_texhead[tex_hkey(ea,fmtw,t->image_rect,t->control3)];
@@ -2120,6 +2140,7 @@ static Tex* tex_get(uint32_t unit){
     if(!hashed) qh=tex_qhash(ea,bytes);
     VkFormat native=tex_native_fmt(fmt,type);
     Tex* x=found;
+    if(x&&x->replaced) tex_unload(x);
     if(!x){
         for(int pass=0;pass<2&&!x;pass++){
             if(pass){
@@ -2137,8 +2158,10 @@ static Tex* tex_get(uint32_t unit){
         }
         if(!x) return 0;
         if(x->img){ cmd_submit(); tex_free(x); }
+    }
+    if(!x->img){
         if(!make_img_tex(w,h,depth,nmip,type,
-                         native?native:VK_FORMAT_B8G8R8A8_UNORM,
+                         native?native:VK_FORMAT_B8G8R8A8_UNORM,(VkComponentMapping){0},
                          &x->img,&x->mem,&x->view)) return 0;
         VkMemoryRequirements mrq;
         vkGetImageMemoryRequirements(g_dev,x->img,&mrq);
@@ -2259,6 +2282,7 @@ static Tex* tex_get(uint32_t unit){
                     "+Z,-Z)\n",cube_face_stride(fmt,w,h,nmip,pitch));
         if(type==FP_TEX_3D)
             fprintf(stderr,"[RSXD]   3D depth %u\n",depth); } }
+    tex_loaded(x);
     return x;
 }
 
@@ -2826,14 +2850,14 @@ void rsxd_end(void){
                       g_nosurf[ns].gen==g_surf_gen)){
                 uint64_t gen=g_surf_gen;
                 VkImageView rv=depth_as_tex(tea,tw,th,(t->format>>8)&0xff,zf);
-                if(rv){ tview[u]=rv; tsamp[u]=sampler_get(u,1,zf!=0); tkind[u]='Z'; continue; }
+                if(rv){ tview[u]=rv; tsamp[u]=sampler_get(u,1,zf!=0,0); tkind[u]='Z'; continue; }
                 rv=rt_as_tex(tea,tw,th);
-                if(rv){ tview[u]=rv; tsamp[u]=sampler_get(u,1,0); tkind[u]='R'; continue; }
+                if(rv){ tview[u]=rv; tsamp[u]=sampler_get(u,1,0,0); tkind[u]='R'; continue; }
                 g_nosurf[ns].ea=tea; g_nosurf[ns].wh=t->image_rect; g_nosurf[ns].gen=gen;
             }
         }
         Tex* tx=tex_get(u);
-        if(tx){ tview[u]=tx->view; tsamp[u]=sampler_get(u,tx->nmip,0); tkind[u]='T'; }
+        if(tx){ tview[u]=tx->view; tsamp[u]=sampler_get(u,tx->game_levels?tx->game_levels:tx->nmip,0,tx->finer); tkind[u]='T'; }
         else {
             RsxTexture* t3=&g_rsx.tex[u];
             uint32_t l3=(t3->format&3)?((t3->format&3)-1):0;
@@ -3879,6 +3903,7 @@ int rsxd_flip_present(uint32_t disp_ea, uint32_t w, uint32_t h){
     DP_T0(t);
     int r=rsxd_flip_present_inner(disp_ea,w,h);
     apply_settings();
+    tex_mods_frame();
     if(g_nretired){
         cmd_submit();
         cmd_retire(g_cmdi);
@@ -3961,6 +3986,7 @@ static int rsxd_flip_present_inner(uint32_t disp_ea, uint32_t w, uint32_t h){
       if(dprof_on()) g_dpflip_retire+=dp_now()-t_rt; }
     for(int i=0;i<g_ndead[g_fslot];i++) vkDestroyPipeline(g_dev,g_pipe_dead[g_fslot][i],NULL);
     g_ndead[g_fslot]=0;
+    tex_garbage_empty(g_fslot);
     vkResetDescriptorPool(g_dev,g_dpools[g_fslot],0);
     g_dpool=g_dpools[g_fslot];
     { uint32_t vseg=VBUF_CAP/NFRAME, iseg=IBUF_CAP/NFRAME, useg=UBUF_CAP/NFRAME;

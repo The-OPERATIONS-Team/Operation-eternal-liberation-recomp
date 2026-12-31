@@ -1,5 +1,7 @@
 #include "menu.h"
 #include "settings.h"
+#include "tex_decode.h"
+#include "texmods.h"
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -27,7 +29,7 @@ typedef struct {
 } Page;
 
 #define LIST(list) list, (int)(sizeof list / sizeof *list)
-enum { RECENTER = -1 };
+enum { RECENTER = -1, BROWSE = -2, RELOAD = -3 };
 
 static const Choice off_on[] = {{0, "Off"}, {1, "On"}};
 static const Choice window_modes[] = {{WINDOW_WINDOWED, "Window"}, {WINDOW_BORDERLESS, "Full Screen"}};
@@ -71,8 +73,17 @@ static const Row game_rows[] = {
     {"Disable Camera Shake", SETTING_NO_CAMERA_SHAKE, LIST(off_on),
      "Disable flight camera shake in desktop mode.\nApplies immediately without restarting."},
 };
+static const Row texture_rows[] = {
+    {"Texture Replacements", SETTING_TEXTURE_REPLACEMENTS, LIST(off_on),
+     "Replace the game's textures with the files in mods/<any name>/textures."},
+    {"Dump Textures", SETTING_TEXTURE_DUMP, LIST(off_on),
+     "Save every texture the game uses to dump/textures.\nTurn this off when you have what you need."},
+    {"Browse Textures", BROWSE, NULL, 0, "Look through the textures on screen and save single ones."},
+    {"Reload Replacements", RELOAD, NULL, 0, "Read the mods folder again to show edited files.\nF5 does the same at any time."},
+};
 static const Page pages[] = {
-    {"Graphics", LIST(graphics_rows)}, {"VR", LIST(vr_rows)}, {"Game", LIST(game_rows)}
+    {"Graphics", LIST(graphics_rows)}, {"VR", LIST(vr_rows)}, {"Game", LIST(game_rows)},
+    {"Textures", LIST(texture_rows)}
 };
 enum { PAGE_COUNT = sizeof pages / sizeof *pages };
 
@@ -84,7 +95,7 @@ static const Color text_color = {141, 173, 209, 1}, selected_text = {186, 214, 2
 static const Color prompt_text = {182, 188, 198, 1}, amber = {214, 164, 84, 1};
 static const Color title_fill = {16, 26, 43, 0.97f}, list_fill = {22, 34, 50, 0.97f}, help_fill = {9, 15, 27, 0.97f};
 static const Color border = {48, 76, 108, 0.85f}, highlight = {47, 114, 158, 0.96f};
-static const Color shadow = {0, 0, 0, 0.55f};
+static const Color shadow = {0, 0, 0, 0.55f}, replaced_mark = {111, 211, 138, 1};
 
 typedef struct {
     MenuImage image;
@@ -98,11 +109,14 @@ typedef struct {
     HFONT fonts[3];
 } Canvas;
 
-enum { CANVAS_FPS = MENU_TARGETS, CANVAS_COUNT };
+enum { CANVAS_FPS = MENU_TARGETS, CANVAS_NOTICE, CANVAS_COUNT };
 enum { FONT_ROW, FONT_BODY, FONT_KEY };
 enum { ALIGN_LEFT, ALIGN_CENTER, ALIGN_RIGHT };
 
+enum { GRID_COLUMNS = 8, GRID_ROWS = 3, NOTICE_MS = 2500 };
+
 static const float LIST_X = 95, LIST_Y = 95, LIST_W = 480, HEADER_H = 33, ROW_H = 32;
+static const float GRID_X = 107, GRID_Y = 105, GRID_W = 1089, CELL = 120, CELL_STEP = 129;
 
 static Canvas canvases[CANVAS_COUNT];
 static volatile LONG is_open;
@@ -113,6 +127,9 @@ static int recenter_requested, save_failed;
 static int headset_active;
 static char headset_text[64] = "Off";
 static int output_width, output_height, output_fps;
+static int browsing, cell, grid_top;
+static unsigned textures_seen;
+static ULONGLONG notice_until;
 
 static const Row* current_row(void)
 {
@@ -121,7 +138,7 @@ static const Row* current_row(void)
 
 static int row_enabled(const Row* row)
 {
-    return row->setting >= 0 && row->setting <= SETTING_VR ? 1 : headset_active;
+    return row->setting <= BROWSE || (row->setting >= 0 && row->setting <= SETTING_VR) ? 1 : headset_active;
 }
 
 static int needs_restart(const Row* row)
@@ -140,10 +157,16 @@ static void open_menu(int open)
         revision++;
         return;
     }
-    save_failed = 0;
+    save_failed = browsing = 0;
     InterlockedExchange(&pad_events, 0);
     InterlockedExchange(&is_open, open);
     revision++;
+}
+
+void menu_reload_textures(void)
+{
+    texmods_reload();
+    notice_until = GetTickCount64() + NOTICE_MS;
 }
 
 static void change(int direction, int wrap)
@@ -151,8 +174,15 @@ static void change(int direction, int wrap)
     const Row* row = current_row();
     if (!row_enabled(row)) return;
     revision++;
-    if (row->setting == RECENTER) {
-        if (wrap) recenter_requested = 1;
+    if (row->setting < 0) {
+        if (!wrap) return;
+        if (row->setting == RECENTER) recenter_requested = 1;
+        else if (row->setting == RELOAD) menu_reload_textures();
+        else {
+            browsing = 1;
+            cell = grid_top = 0;
+            texmods_browse();
+        }
         return;
     }
     int value = settings_get((Setting)row->setting), index = 0, exact = 0;
@@ -172,13 +202,40 @@ int menu_is_open(void)
     return InterlockedCompareExchange(&is_open, 0, 0) != 0;
 }
 
+static void browser_input(MenuInput input)
+{
+    int count, next = cell;
+    texmods_views(&count);
+    revision++;
+    switch (input) {
+    case MENU_UP: next -= GRID_COLUMNS; break;
+    case MENU_DOWN: next += GRID_COLUMNS; break;
+    case MENU_LEFT: next--; break;
+    case MENU_RIGHT: next++; break;
+    case MENU_PREVIOUS: next -= GRID_COLUMNS * GRID_ROWS; break;
+    case MENU_NEXT: next += GRID_COLUMNS * GRID_ROWS; break;
+    case MENU_SELECT: texmods_ask_dump(cell); return;
+    case MENU_REFRESH: texmods_browse(); return;
+    default: browsing = 0; return;
+    }
+    if (next >= count) next = count - 1;
+    cell = next < 0 ? 0 : next;
+    int row = cell / GRID_COLUMNS;
+    if (row < grid_top) grid_top = row;
+    if (row >= grid_top + GRID_ROWS) grid_top = row - GRID_ROWS + 1;
+}
+
 void menu_input(MenuInput input)
 {
     if (input == MENU_TOGGLE) {
         open_menu(!menu_is_open());
         return;
     }
-    if (!menu_is_open()) return;
+    if (!menu_is_open() || (input == MENU_REFRESH && !browsing)) return;
+    if (browsing) {
+        browser_input(input);
+        return;
+    }
     int count = pages[page].count;
     revision++;
     switch (input) {
@@ -206,6 +263,7 @@ void menu_pad_input(uint16_t d1, uint16_t d2, int stick_x, int stick_y)
     if (d2 & (1u << 3)) now |= 1 << MENU_NEXT;
     if (d2 & (1u << 6)) now |= 1 << MENU_SELECT;
     if (d2 & (1u << 5)) now |= 1 << MENU_CLOSE;
+    if (d2 & (1u << 4)) now |= 1 << MENU_REFRESH;
     LONG held = now & (1 << MENU_UP | 1 << MENU_DOWN | 1 << MENU_LEFT | 1 << MENU_RIGHT);
     ULONGLONG time = GetTickCount64();
     LONG events = now & ~previous;
@@ -221,12 +279,35 @@ void menu_pad_input(uint16_t d1, uint16_t d2, int stick_x, int stick_y)
 void menu_update(void)
 {
     LONG events = InterlockedExchange(&pad_events, 0);
-    for (int input = MENU_UP; input <= MENU_CLOSE; input++)
+    for (int input = MENU_UP; input <= MENU_REFRESH; input++)
         if (events & (1 << input)) menu_input((MenuInput)input);
+}
+
+static void browser_pointer(float x, float y, int click)
+{
+    int count, column = (int)((x - GRID_X) / CELL_STEP), row = (int)((y - GRID_Y) / CELL_STEP);
+    int pointed = (grid_top + row) * GRID_COLUMNS + column;
+    texmods_views(&count);
+    if (x < GRID_X || y < GRID_Y || column >= GRID_COLUMNS || row >= GRID_ROWS || pointed >= count) return;
+    if (pointed != cell) {
+        cell = pointed;
+        revision++;
+    }
+    if (click > 0) texmods_ask_dump(cell);
+}
+
+void menu_wheel(int direction)
+{
+    if (browsing) menu_input(direction > 0 ? MENU_UP : MENU_DOWN);
+    else menu_input(direction > 0 ? MENU_RIGHT : MENU_LEFT);
 }
 
 void menu_pointer(float x, float y, int click)
 {
+    if (menu_is_open() && browsing) {
+        browser_pointer(x, y, click);
+        return;
+    }
     if (!menu_is_open() || x < LIST_X || x >= LIST_X + LIST_W || y < LIST_Y) return;
     if (y < LIST_Y + HEADER_H) {
         if (click > 0 && x < LIST_X + LIST_W / 3) menu_input(MENU_PREVIOUS);
@@ -533,7 +614,7 @@ static void draw_menu(Canvas* c)
         }
         row_mark(c, LIST_X + 7.5f, middle - 6, color);
         write_text(c, FONT_ROW, LIST_X + 25, middle, ALIGN_LEFT, color, row->label);
-        if (row->setting == RECENTER) {
+        if (row->setting < 0) {
             if (!active || !enabled) continue;
             cross_button(c, right - 147, middle);
             write_text(c, FONT_ROW, right - 118, middle, ALIGN_LEFT, selected_text, "Confirm");
@@ -561,6 +642,13 @@ static void draw_menu(Canvas* c)
     else if (needs_restart(row))
         write_text(c, FONT_BODY, 102, 611, ALIGN_LEFT, amber, "Restart the game to apply this change.");
 
+    if (shown->rows == texture_rows) {
+        char found[64];
+        int count = texmods_count();
+        snprintf(found, sizeof found, "%d replacement%s in the mods folder", count, count == 1 ? "" : "s");
+        write_text(c, FONT_BODY, 102, 611, ALIGN_LEFT, dim_text, found);
+    }
+
     char value[64];
     box(c, 864, 509.5f, 320, 121, help_fill);
     write_text(c, FONT_BODY, 871, 525, ALIGN_LEFT, text_color, "[ Display ]");
@@ -571,6 +659,112 @@ static void draw_menu(Canvas* c)
     write_text(c, FONT_BODY, 1177, 548, ALIGN_RIGHT, text_color, value);
     write_text(c, FONT_BODY, 871, 615, ALIGN_LEFT, text_color, "[ Headset ]");
     write_text(c, FONT_BODY, 1177, 615, ALIGN_RIGHT, text_color, headset_text);
+}
+
+static const char* format_name(uint32_t format, char* buffer, size_t capacity)
+{
+    switch (GCM_TEX_FMT(format)) {
+    case 0x81: return "8-bit";
+    case 0x82: case 0x97: return "RGB5A1";
+    case 0x83: return "RGBA4";
+    case 0x84: return "RGB565";
+    case 0x85: case 0x9e: return "RGBA8";
+    case 0x86: return "DXT1";
+    case 0x87: return "DXT3";
+    case 0x88: return "DXT5";
+    case 0x8b: return "GB8";
+    default: snprintf(buffer, capacity, "Format %02X", GCM_TEX_FMT(format)); return buffer;
+    }
+}
+
+static void frame(Canvas* c, float x, float y, float size, float width, Color color)
+{
+    int x0 = snap(c, x), y0 = snap(c, y), x1 = snap(c, x + size), y1 = snap(c, y + size), t = snap(c, width);
+    if (t < 1) t = 1;
+    fill_pixels(c, x0, y0, x1, y0 + t, color);
+    fill_pixels(c, x0, y1 - t, x1, y1, color);
+    fill_pixels(c, x0, y0 + t, x0 + t, y1 - t, color);
+    fill_pixels(c, x1 - t, y0 + t, x1, y1 - t, color);
+}
+
+static void draw_thumb(Canvas* c, float x, float y, const TexmodsView* view)
+{
+    enum { STORED = 128, FAINTEST = 96 };
+    int x0 = snap(c, x), y0 = snap(c, y), size = snap(c, x + CELL) - x0;
+    int width = size * (int)view->thumb_width / STORED, height = size * (int)view->thumb_height / STORED;
+    if (width < 1) width = 1;
+    if (height < 1) height = 1;
+    int left = (size - width) / 2, top = (size - height) / 2;
+    for (int py = 0; py < size && y0 + py < c->height; py++) {
+        uint32_t* out = c->pixels + (size_t)(y0 + py) * c->width + x0;
+        int inside = py >= top && py < top + height;
+        const uint32_t* from = inside ? view->thumb + (size_t)((py - top) * (int)view->thumb_height / height) * STORED : NULL;
+        for (int px = 0; px < size; px++) {
+            uint32_t shade = (px * 8 / size + py * 8 / size) & 1 ? 0x3a : 0x26, pixel = shade * 0x10101;
+            if (inside && px >= left && px < left + width) {
+                uint32_t color = from[(px - left) * (int)view->thumb_width / width];
+                uint32_t alpha = FAINTEST + (color >> 24) * (255 - FAINTEST) / 255, under = shade * (255 - alpha);
+                pixel = ((color >> 16 & 255) * alpha + under) / 255 << 16 | ((color >> 8 & 255) * alpha + under) / 255 << 8 |
+                        ((color & 255) * alpha + under) / 255;
+            }
+            out[px] = 0xff000000 | pixel;
+        }
+    }
+}
+
+static void draw_browser(Canvas* c)
+{
+    int count;
+    const TexmodsView* views = texmods_views(&count);
+    const float right = LIST_X + GRID_W;
+    char text[160], buffer[16];
+    if (cell >= count) cell = count ? count - 1 : 0;
+    box(c, LIST_X, 55, GRID_W, 31, title_fill);
+    snprintf(text, sizeof text, "[ TEXTURES ON SCREEN ]   %d", count);
+    write_text(c, FONT_ROW, LIST_X + 8, 70.5f, ALIGN_LEFT, text_color, text);
+    float x = right - 9 - text_width(c, FONT_ROW, "Back");
+    write_text(c, FONT_ROW, x, 70.5f, ALIGN_LEFT, prompt_text, "Back");
+    x -= 7 + fmaxf(text_width(c, FONT_KEY, "Esc") + 14, 26);
+    key_cap(c, x, 70.5f, "Esc");
+    x -= 18 + text_width(c, FONT_ROW, "Refresh");
+    write_text(c, FONT_ROW, x, 70.5f, ALIGN_LEFT, prompt_text, "Refresh");
+    key_cap(c, x - 7 - fmaxf(text_width(c, FONT_KEY, "R") + 14, 26), 70.5f, "R");
+
+    box(c, LIST_X, LIST_Y, GRID_W, 406, list_fill);
+    box(c, LIST_X, 509.5f, GRID_W, 121, help_fill);
+    if (!count) {
+        write_text(c, FONT_ROW, LIST_X + 12, LIST_Y + 24, ALIGN_LEFT, text_color, "No textures were used in the last frame.");
+        return;
+    }
+    int rows = (count + GRID_COLUMNS - 1) / GRID_COLUMNS;
+    if (grid_top > rows - GRID_ROWS) grid_top = rows > GRID_ROWS ? rows - GRID_ROWS : 0;
+    for (int i = 0; i < GRID_COLUMNS * GRID_ROWS && grid_top * GRID_COLUMNS + i < count; i++) {
+        int index = grid_top * GRID_COLUMNS + i;
+        float left = GRID_X + i % GRID_COLUMNS * CELL_STEP, top = GRID_Y + i / GRID_COLUMNS * CELL_STEP;
+        draw_thumb(c, left, top, &views[index]);
+        if (views[index].replaced) frame(c, left, top, CELL, 1.5f, replaced_mark);
+        else frame(c, left, top, CELL, 1, border);
+        if (index == cell) frame(c, left - 3, top - 3, CELL + 6, 3, selected_text);
+    }
+    if (rows > GRID_ROWS) {
+        float track = CELL_STEP * GRID_ROWS - (CELL_STEP - CELL), step = track / rows;
+        int bar = snap(c, right - 18), end = snap(c, right - 11);
+        fill_pixels(c, bar, snap(c, GRID_Y), end, snap(c, GRID_Y + track), border);
+        fill_pixels(c, bar, snap(c, GRID_Y + grid_top * step), end, snap(c, GRID_Y + (grid_top + GRID_ROWS) * step), text_color);
+    }
+
+    const TexmodsView* view = &views[cell];
+    snprintf(text, sizeof text, "%016llX     %u x %u     %s     %u level%s%s%s", (unsigned long long)view->hash,
+             view->guest.width, view->guest.height, format_name(view->guest.format, buffer, sizeof buffer),
+             view->guest.levels, view->guest.levels == 1 ? "" : "s", view->replaced ? "     Replaced" : "",
+             view->dumped ? "     Saved" : "");
+    write_text(c, FONT_BODY, 102, 528, ALIGN_LEFT, selected_text, text);
+    cross_button(c, 102, 555);
+    write_text(c, FONT_BODY, 131, 555, ALIGN_LEFT, text_color, "Save this texture to dump/textures.");
+    snprintf(text, sizeof text, "To replace it, put your version in mods/<any name>/textures/%016llX.dds and press F5.",
+             (unsigned long long)view->hash);
+    write_text(c, FONT_BODY, 102, 582, ALIGN_LEFT, text_color, text);
+    write_text(c, FONT_BODY, 102, 611, ALIGN_LEFT, amber, texmods_message());
 }
 
 static float canvas_scale(int height)
@@ -584,9 +778,14 @@ const MenuImage* menu_image(MenuTarget target, int height)
     if (!menu_is_open()) return NULL;
     Canvas* c = &canvases[target];
     float scale = canvas_scale(height);
+    if (textures_seen != texmods_revision()) {
+        textures_seen = texmods_revision();
+        revision++;
+    }
     if (c->pixels && c->scale == scale && drawn[target] == revision) return &c->image;
     if (!prepare(c, 1280, 720, scale, 0x55000000)) return NULL;
-    draw_menu(c);
+    if (browsing) draw_browser(c);
+    else draw_menu(c);
     finish(c, 0, 0);
     drawn[target] = revision;
     return &c->image;
@@ -605,5 +804,23 @@ const MenuImage* menu_fps_image(int height)
     write_text(c, FONT_ROW, 96, 15, ALIGN_RIGHT, text_color, text);
     finish(c, 1172, 8);
     shown = output_fps;
+    return &c->image;
+}
+
+const MenuImage* menu_notice_image(int height)
+{
+    static char shown[64];
+    if (GetTickCount64() >= notice_until) return NULL;
+    Canvas* c = &canvases[CANVAS_NOTICE];
+    float scale = canvas_scale(height);
+    char text[64] = "Texture replacements are off";
+    if (settings_get(SETTING_TEXTURE_REPLACEMENTS))
+        snprintf(text, sizeof text, "Texture replacements reloaded: %d", texmods_count());
+    if (c->pixels && c->scale == scale && !strcmp(shown, text)) return &c->image;
+    if (!prepare(c, 330, 34, scale, 0)) return NULL;
+    box(c, 0, 0, 330, 34, title_fill);
+    write_text(c, FONT_ROW, 165, 17, ALIGN_CENTER, text_color, text);
+    finish(c, 475, 668);
+    strcpy(shown, text);
     return &c->image;
 }

@@ -652,6 +652,8 @@ static void menu_key(const SDL_KeyboardEvent* e){
     int moves=0, input=-1;
     switch(e->key){
     case SDLK_F4: if(!(e->mod&SDL_KMOD_ALT)) input=MENU_TOGGLE; break;
+    case SDLK_F5: if(!e->repeat) menu_reload_textures(); break;
+    case SDLK_R: case SDLK_T: input=MENU_REFRESH; break;
     case SDLK_ESCAPE: case SDLK_C: input=MENU_CLOSE; break;
     case SDLK_RETURN: case SDLK_KP_ENTER: case SDLK_SPACE: case SDLK_X: input=MENU_SELECT; break;
     case SDLK_Q: case SDLK_PAGEUP: input=MENU_PREVIOUS; break;
@@ -688,7 +690,7 @@ static void pump_events(void){
             if(e.button.button==SDL_BUTTON_RIGHT) menu_mouse(e.button.x,e.button.y,-1);
             break;
         case SDL_EVENT_MOUSE_WHEEL:
-            if(e.wheel.y) menu_input(e.wheel.y>0?MENU_RIGHT:MENU_LEFT);
+            if(e.wheel.y) menu_wheel(e.wheel.y>0?1:-1);
             break;
         default: pad_event(&e); break;
         }
