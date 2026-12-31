@@ -111,10 +111,15 @@ int32_t __cdecl decode_search(const uint8_t*, uint32_t, RpcnProtoRoomSink, void*
 int32_t __cdecl encode_enter(uint32_t, const RpcnProtoEnter*, uint8_t*, uint32_t) noexcept;
 int32_t __cdecl decode_enter(uint32_t, const uint8_t*, uint32_t, RpcnProtoEnterSink, void*) noexcept;
 
+int32_t __cdecl encode_room(uint32_t, const RpcnProtoRoomRequest*, uint8_t*, uint32_t) noexcept;
+int32_t __cdecl decode_external(const uint8_t*, uint32_t, RpcnProtoRoomSink, void*) noexcept;
+int32_t __cdecl decode_internal(const uint8_t*, uint32_t, RpcnProtoEnterSink, void*) noexcept;
+
 extern "C" __declspec(dllexport) const RpcnProtoApi* __cdecl
 rpcn_proto_get_api(uint32_t version) noexcept
 {
     static const RpcnProtoApi api = {RPCN_PROTO_ABI, sizeof(RpcnProtoApi), decode_endpoint, decode_helper,
-                                     encode_search, decode_search, encode_enter, decode_enter};
+                                     encode_search, decode_search, encode_enter, decode_enter,
+                                     encode_room, decode_external, decode_internal};
     return version == RPCN_PROTO_ABI ? &api : nullptr;
 }

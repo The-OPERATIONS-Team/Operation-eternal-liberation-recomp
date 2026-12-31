@@ -14,7 +14,7 @@
 CHECK_LAYOUT(sizeof(RpcnProtoEndpoint) == 6, "endpoint size");
 CHECK_LAYOUT(offsetof(RpcnProtoEndpoint, ip) == 0, "ip offset");
 CHECK_LAYOUT(offsetof(RpcnProtoEndpoint, port) == 4, "port offset");
-CHECK_LAYOUT(sizeof(RpcnProtoApi) == 56, "x64 table size");
+CHECK_LAYOUT(sizeof(RpcnProtoApi) == 80, "x64 table size");
 CHECK_LAYOUT(offsetof(RpcnProtoApi, abi_version) == 0, "version offset");
 CHECK_LAYOUT(offsetof(RpcnProtoApi, struct_size) == 4, "size offset");
 CHECK_LAYOUT(offsetof(RpcnProtoApi, decode_endpoint) == 8, "decoder offset");
@@ -29,6 +29,10 @@ CHECK_LAYOUT(offsetof(RpcnProtoApi, decode_enter) == 48, "enter decoder offset")
 CHECK_LAYOUT(offsetof(RpcnProtoEnter, member) == 96, "member attributes offset");
 CHECK_LAYOUT(offsetof(RpcnProtoInternalRoom, members) == 56, "member list offset");
 CHECK_LAYOUT(sizeof(RpcnProtoMember) == 2152, "member size");
+CHECK_LAYOUT(offsetof(RpcnProtoApi, encode_room) == 56, "room encoder offset");
+CHECK_LAYOUT(offsetof(RpcnProtoApi, decode_external) == 64, "external decoder offset");
+CHECK_LAYOUT(offsetof(RpcnProtoApi, decode_internal) == 72, "internal decoder offset");
+CHECK_LAYOUT(offsetof(RpcnProtoRoomRequest, rooms) == 64, "room IDs offset");
 #undef CHECK_LAYOUT
 
 /* Test-only round trip of known SetUserInfo fields. -1 invalid, otherwise

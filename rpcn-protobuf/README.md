@@ -1,15 +1,15 @@
 # RPCN 34 Protobuf DLL
 
-This optional Windows x64 module belongs to ACI-CN-Recomp. Stage 05B loads
-ABI 4 before the RPCN worker starts. The DLL handles command 27 replies,
-notification 12 and both directions of commands 14 (CreateJoinRoom),
-15 (JoinRoom) and 17 (SearchRoom). The other
-Matching2 messages and TUS still use the game's C codecs. Deploy game.exe
-and rpcn-protobuf.dll together. No configuration changes are needed.
+This optional Windows x64 module belongs to ACI-CN-Recomp. Stage 05C loads
+ABI 5 before the RPCN worker starts. The DLL handles command 27 replies,
+notification 12 and the Protobuf messages for Matching2 commands 14–21.
+C handles framing, the leave result, status-only replies, remaining Matching2
+messages and TUS. Deploy game.exe and rpcn-protobuf.dll together. No
+configuration changes are needed.
 
-If the DLL is missing or incompatible (including ABI 1 to 3), signaling,
-search, create and join use the legacy C codecs for the process lifetime. A rejected
-message does not trigger a second decode or network request.
+If the DLL is absent or incompatible (including ABI 1–4), the existing C
+codecs remain active for the process lifetime. A rejected message does not
+trigger a second decode or network request.
 
 Matching request buffers belong to the caller. Each result sink runs
 synchronously and must copy all required room data before returning. The
@@ -99,3 +99,16 @@ that field. The C path publishes the cache after guest allocation succeeds.
 Use the disposable server and probe described in the migration document.
 Pass password as the final argument to tests/test-p2p.py to reserve the
 three remaining slots in a four-player room and join with a synthetic password.
+
+
+## Room data and leave tests
+
+Stage 05C checks the five request types against prost fixtures, including
+packed room IDs, an explicit zero password slot mask, and mask omission.
+The guest probe compares external and internal snapshots with the original
+event bytes and relocation lists. Reading an internal snapshot does not
+publish a new P2P session.
+
+Before inviting the second client, the disposable host writes and reads
+binary attributes 0x55 and 0x57 and verifies the server's 0x1106 change
+notification. Both clients check the 64-bit room ID on leave.

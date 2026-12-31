@@ -209,3 +209,83 @@ int32_t __cdecl decode_enter(uint32_t command, const uint8_t* data, uint32_t siz
         return 0;
     }
 }
+
+int32_t __cdecl encode_room(uint32_t command, const RpcnProtoRoomRequest* in,
+                           uint8_t* out, uint32_t capacity) noexcept
+{
+    if (!in || !out || in->id_count > RPCN_PROTO_ITEMS || in->room_count > RPCN_PROTO_ITEMS ||
+        in->int_count > RPCN_PROTO_ITEMS || in->group_count > RPCN_PROTO_ITEMS) return -1;
+    try {
+        switch (command) {
+        case RPCN_PROTO_LEAVE: {
+            np2_structs::LeaveRoomRequest msg;
+            msg.set_roomid(in->room);
+            if (in->presence.size) {
+                if (in->presence.size > 16 || !in->presence.data) return -1;
+                msg.mutable_optdata()->set_data(in->presence.data, in->presence.size);
+                msg.mutable_optdata()->set_len(in->presence.size);
+            }
+            return serialize(msg, out, capacity);
+        }
+        case RPCN_PROTO_EXTERNAL_LIST: {
+            np2_structs::GetRoomDataExternalListRequest msg;
+            for (uint32_t i = 0; i < in->room_count; ++i) msg.add_roomids(in->rooms[i]);
+            for (uint32_t i = 0; i < in->id_count; ++i) msg.add_attrids()->set_value(in->ids[i]);
+            return serialize(msg, out, capacity);
+        }
+        case RPCN_PROTO_SET_EXTERNAL: {
+            np2_structs::SetRoomDataExternalRequest msg;
+            msg.set_roomid(in->room);
+            for (uint32_t i = 0; i < in->int_count; ++i) {
+                auto* a = msg.add_roomsearchableintattrexternal();
+                a->mutable_id()->set_value(in->ints[i].id);
+                a->set_num(in->ints[i].value);
+            }
+            if (!add_bins(in->searchable, msg.mutable_roomsearchablebinattrexternal()) ||
+                !add_bins(in->bins, msg.mutable_roombinattrexternal())) return -1;
+            return serialize(msg, out, capacity);
+        }
+        case RPCN_PROTO_GET_INTERNAL: {
+            np2_structs::GetRoomDataInternalRequest msg;
+            msg.set_roomid(in->room);
+            for (uint32_t i = 0; i < in->id_count; ++i) msg.add_attrid()->set_value(in->ids[i]);
+            return serialize(msg, out, capacity);
+        }
+        case RPCN_PROTO_SET_INTERNAL: {
+            np2_structs::SetRoomDataInternalRequest msg;
+            msg.set_roomid(in->room);
+            msg.set_flagfilter(in->flag_filter);
+            msg.set_flagattr(in->flags);
+            if (!add_bins(in->bins, msg.mutable_roombinattrinternal())) return -1;
+            for (uint32_t i = 0; i < in->group_count; ++i) {
+                auto* g = msg.add_passwordconfig();
+                g->mutable_groupid()->set_value(in->groups[i].id);
+                g->set_withpassword(in->groups[i].password != 0);
+            }
+            // An explicit zero clears the mask. Absence leaves it unchanged.
+            if (in->has_mask) msg.add_passwordslotmask(in->password_mask);
+            for (uint32_t i = 0; i < in->id_count; ++i)
+                msg.add_ownerprivilegerank()->set_value(in->ids[i]);
+            return serialize(msg, out, capacity);
+        }
+        default: return -1;
+        }
+    } catch (...) {
+        return -1;
+    }
+}
+
+int32_t __cdecl decode_internal(const uint8_t* data, uint32_t size,
+                               RpcnProtoEnterSink sink, void* context) noexcept
+{
+    if (!data || !size || !sink || size > RPCN_MATCH_REPLY_MAX) return 0;
+    try {
+        const int n = static_cast<int>(size);
+        np2_structs::RoomDataInternal msg;
+        if (!matching_wire::valid(data, n, matching_wire::Scope::Internal) ||
+            !msg.ParseFromArray(data, n)) return 0;
+        return deliver(msg, nullptr, sink, context);
+    } catch (...) {
+        return 0;
+    }
+}

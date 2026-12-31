@@ -86,6 +86,16 @@ bool fill_room(const np2_structs::RoomDataExternal& r, RpcnProtoRoom& out)
     return fill_bins(r.roomsearchablebinattrexternal(), out.searchable, out.searchable_count) &&
            fill_bins(r.roombinattrexternal(), out.bins, out.bin_count);
 }
+template<class Response>
+int32_t deliver_rooms(const Response& msg, uint32_t start, uint32_t total,
+                      RpcnProtoRoomSink sink, void* context)
+{
+    if (msg.rooms_size() > RPCN_PROTO_ITEMS) return 0;
+    std::vector<RpcnProtoRoom> rooms(msg.rooms_size());
+    for (int i = 0; i < msg.rooms_size(); ++i)
+        if (!fill_room(msg.rooms(i), rooms[i])) return 0;
+    return sink(context, start, total, rooms.data(), msg.rooms_size());
+}
 } // namespace
 
 int32_t __cdecl decode_search(const uint8_t* data, uint32_t size,
@@ -96,11 +106,23 @@ int32_t __cdecl decode_search(const uint8_t* data, uint32_t size,
         const int n = static_cast<int>(size);
         if (!matching_wire::valid(data, n, matching_wire::Scope::Reply)) return 0;
         np2_structs::SearchRoomResponse msg;
-        if (!msg.ParseFromArray(data, n) || msg.rooms_size() > RPCN_PROTO_ITEMS) return 0;
-        std::vector<RpcnProtoRoom> rooms(msg.rooms_size());
-        for (int i = 0; i < msg.rooms_size(); ++i)
-            if (!fill_room(msg.rooms(i), rooms[i])) return 0;
-        return sink(context, msg.startindex(), msg.total(), rooms.data(), msg.rooms_size());
+        if (!msg.ParseFromArray(data, n)) return 0;
+        return deliver_rooms(msg, msg.startindex(), msg.total(), sink, context);
+    } catch (...) {
+        return 0;
+    }
+}
+
+int32_t __cdecl decode_external(const uint8_t* data, uint32_t size,
+                                RpcnProtoRoomSink sink, void* context) noexcept
+{
+    if (!data || !sink || size > RPCN_MATCH_REPLY_MAX) return 0;
+    try {
+        const int n = static_cast<int>(size);
+        np2_structs::GetRoomDataExternalListResponse msg;
+        if (!matching_wire::valid(data, n, matching_wire::Scope::ExternalList) ||
+            !msg.ParseFromArray(data, n)) return 0;
+        return deliver_rooms(msg, 0, 0, sink, context);
     } catch (...) {
         return 0;
     }

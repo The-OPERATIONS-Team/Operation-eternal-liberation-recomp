@@ -70,7 +70,7 @@ if(RPCN_PROTO_TESTS)
       "-Dprobe=$<TARGET_FILE:proto-probe>" "-Dscenario=${scenario}"
       "-Ddll=${dll}" "-Dexpected=${expected}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/run.cmake")
   endfunction()
-  loader_test(valid "$<TARGET_FILE:rpcn-protobuf>" "ABI 4 loaded")
+  loader_test(valid "$<TARGET_FILE:rpcn-protobuf>" "ABI 5 loaded")
   loader_test(missing "" "Win32 126")
   loader_test(x86 "$ENV{SystemRoot}/SysWOW64/version.dll" "Win32 193")
   foreach(mock NO_ENTRY WRONG_ABI SHORT_TABLE NO_DECODER NO_SEARCH)

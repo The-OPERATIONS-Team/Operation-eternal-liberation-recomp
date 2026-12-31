@@ -119,8 +119,8 @@ fn main() {
             slot_num: 4,
             cur_group_member_num: 2,
         }],
-        room_searchable_int_attr_external: vec![int],
-        room_searchable_bin_attr_external: vec![bin],
+        room_searchable_int_attr_external: vec![int.clone()],
+        room_searchable_bin_attr_external: vec![bin.clone()],
         room_bin_attr_external: vec![BinAttr {
             id: wrap(90),
             data: vec![0, 1, 2, 3, 4],
@@ -132,7 +132,7 @@ fn main() {
             start_index: 2,
             total: 9,
             rooms: vec![
-                room,
+                room.clone(),
                 RoomDataExternal {
                     room_id: 123,
                     ..Default::default()
@@ -237,7 +237,7 @@ fn main() {
     emit(
         "join_response",
         JoinRoomResponse {
-            room_data: Some(snapshot),
+            room_data: Some(snapshot.clone()),
             signaling_data: vec![Matching2SignalingInfo {
                 member_id: wrap(17),
                 addr: Some(SignalingAddr {
@@ -246,6 +246,67 @@ fn main() {
                 }),
             }],
             opt_param: opt,
+        },
+    );
+    let ids = vec![Uint16 { value: 87 }, Uint16 { value: 88 }];
+    let attr = BinAttr {
+        id: wrap(87),
+        data: vec![1, 0, 255],
+    };
+    emit(
+        "leave_request",
+        LeaveRoomRequest {
+            room_id,
+            opt_data: Some(PresenceOptionData {
+                data: vec![1, 0, 3],
+                len: 3,
+            }),
+        },
+    );
+    emit(
+        "external_request",
+        GetRoomDataExternalListRequest {
+            room_ids: vec![room_id, 3],
+            attr_ids: ids.clone(),
+        },
+    );
+    emit(
+        "external_response",
+        GetRoomDataExternalListResponse { rooms: vec![room] },
+    );
+    emit(
+        "internal_request",
+        GetRoomDataInternalRequest {
+            room_id,
+            attr_id: ids,
+        },
+    );
+    emit("internal_response", snapshot);
+    emit(
+        "set_external_request",
+        SetRoomDataExternalRequest {
+            room_id,
+            room_searchable_int_attr_external: vec![int],
+            room_searchable_bin_attr_external: vec![bin],
+            room_bin_attr_external: vec![BinAttr {
+                id: wrap(85),
+                data: vec![1, 0, 255],
+            }],
+        },
+    );
+    emit(
+        "set_internal_request",
+        SetRoomDataInternalRequest {
+            room_id,
+            flag_filter: 0x80000001,
+            flag_attr: 1,
+            room_bin_attr_internal: vec![attr],
+            password_config: vec![RoomGroupPasswordConfig {
+                group_id: Some(Uint8 { value: 1 }),
+                with_password: true,
+            }],
+            password_slot_mask: vec![0],
+            owner_privilege_rank: vec![Uint16 { value: 17 }],
         },
     );
 }

@@ -315,3 +315,140 @@ void compare_enter(void)
     compare_enter_reply(JOIN_ROOM, join_response, sizeof(join_response));
     puts("PASS create/join, host and guest pointers, cache, attributes and peer addresses");
 }
+
+static void room_request_case(unsigned cmd, const uint8_t* fixture, size_t n)
+{
+    uint8_t mem[512] = {0}, buf[512], legacy[512];
+    Guest guest = {mem, sizeof(mem)};
+    uint32_t p = 16;
+    PPU_STD(mem,p,UINT64_C(0x100000002));
+    PPU_STH(mem,128,87);
+    PPU_STH(mem,130,88);
+    mem[256] = 1;
+    mem[258] = 255;
+    for (unsigned i=0; i<3; ++i) {
+        PPU_STH(mem,160+12*i, i == 2 ? 87 : 84+i);
+        PPU_STW(mem,164+12*i,256);
+        PPU_STW(mem,168+12*i,3);
+    }
+    switch (cmd) {
+    case LEAVE_ROOM:
+        mem[p+8] = 1;
+        mem[p+10] = 3;
+        PPU_STW(mem,p+24,3);
+        break;
+    case EXTERNAL_LIST:
+        PPU_STD(mem,96,UINT64_C(0x100000002));
+        PPU_STD(mem,104,3);
+        PPU_STW(mem,p,96);
+        PPU_STW(mem,p+4,2);
+        // fall through
+    case GET_INTERNAL:
+        PPU_STW(mem,p+8,128);
+        PPU_STW(mem,p+12,2);
+        break;
+    case SET_EXTERNAL:
+        PPU_STH(mem,144,76);
+        PPU_STW(mem,148,42);
+        PPU_STW(mem,p+8,144);
+        PPU_STW(mem,p+12,1);
+        PPU_STW(mem,p+16,160);
+        PPU_STW(mem,p+20,1);
+        PPU_STW(mem,p+24,172);
+        PPU_STW(mem,p+28,1);
+        break;
+    case SET_INTERNAL:
+        PPU_STW(mem,p+8,0x80000001);
+        PPU_STW(mem,p+12,1);
+        PPU_STW(mem,p+16,184);
+        PPU_STW(mem,p+20,1);
+        PPU_STW(mem,p+24,208);
+        PPU_STW(mem,p+28,1);
+        mem[208] = mem[209] = 1;
+        PPU_STW(mem,p+32,224);
+        PPU_STW(mem,p+36,240);
+        PPU_STW(mem,p+40,1);
+        PPU_STH(mem,240,17);
+        break;
+    }
+    PbWriter w = {buf,0,sizeof(buf)}, old = {legacy,0,sizeof(legacy)};
+    assert(encode_room_request(rpcn_proto_load(),cmd,&w,guest,p));
+    assert(w.size == n && !memcmp(buf,fixture,n));
+    write_request(&old,cmd,guest,p);
+    assert(!old.error);
+    if (cmd != EXTERNAL_LIST && cmd != SET_INTERNAL) {
+        assert(old.size == n && !memcmp(legacy,fixture,n));
+    } else {
+        // Legacy emits individual varints. Protobuf packs repeated uint64.
+        PbView v = {legacy,old.size};
+        unsigned seen = 0;
+        while (v.size) {
+            PbField field;
+            assert(pb_field(&v,&field));
+            if (field.id != (cmd == EXTERNAL_LIST ? 1 : 6)) continue;
+            assert(field.wire == 0);
+            if (cmd == EXTERNAL_LIST) assert(field.number == (seen ? 3 : UINT64_C(0x100000002)));
+            else assert(field.number == 0);
+            ++seen;
+        }
+        assert(seen == (cmd == EXTERNAL_LIST ? 2 : 1));
+    }
+    w.capacity = n-1;
+    assert(!encode_room_request(rpcn_proto_load(),cmd,&w,guest,p));
+    w.capacity = sizeof(buf);
+    if (cmd == SET_INTERNAL) {
+        PPU_STW(mem,p+32,0);
+        assert(encode_room_request(rpcn_proto_load(),cmd,&w,guest,p) && w.size == n-3);
+        PPU_STW(mem,p+32,510);
+    } else if (cmd == LEAVE_ROOM) PPU_STW(mem,p+24,17);
+    else PPU_STW(mem,p+12,65);
+    assert(!encode_room_request(rpcn_proto_load(),cmd,&w,guest,p));
+}
+
+static void room_reply_case(unsigned cmd, const uint8_t* wire, size_t n)
+{
+    uint8_t frame[1024] = {0};
+    assert(n <= sizeof(frame)-5);
+    write_le(frame+1,n,4);
+    memcpy(frame+5,wire,n);
+    EventData old = {.bytes=calloc(1,REPLY_CAP)};
+    assert(old.bytes);
+    if (cmd == GET_INTERNAL) {
+        allocate(&old,4,4);
+        uint32_t at = allocate(&old,72,8);
+        point(&old,0,at);
+        assert(internal_room(&old,at,(PbView){wire,n}));
+    } else assert(list_reply(&old,cmd,(PbView){wire,n}));
+    Request req = {.command=cmd};
+    members_cache[0].id = 1234;
+    assert(!decode_reply(&req,frame,n+5));
+    assert(members_cache[0].id == 1234);
+    memset(frame,0,sizeof(frame));
+    assert(old.size == req.data.size && old.count == req.data.count);
+    assert(!memcmp(old.bytes, req.data.bytes, old.size));
+    assert(!memcmp(old.pointers, req.data.pointers, old.count*sizeof(uint32_t)));
+    free(old.bytes);
+    free(req.data.bytes);
+}
+
+void compare_room_data(void)
+{
+    room_request_case(LEAVE_ROOM,leave_request,sizeof(leave_request));
+    room_request_case(EXTERNAL_LIST,external_request,sizeof(external_request));
+    room_request_case(GET_INTERNAL,internal_request,sizeof(internal_request));
+    room_request_case(SET_EXTERNAL,set_external_request,sizeof(set_external_request));
+    room_request_case(SET_INTERNAL,set_internal_request,sizeof(set_internal_request));
+    room_reply_case(EXTERNAL_LIST,external_response,sizeof(external_response));
+    room_reply_case(EXTERNAL_LIST,external_response,0);
+    room_reply_case(GET_INTERNAL,internal_response,sizeof(internal_response));
+    uint8_t result[9] = {0,1,2,3,4,5,6,7,8};
+    Request req = {.command=LEAVE_ROOM};
+    assert(!decode_reply(&req,result,9) && PPU_LD(req.data.bytes,0)==UINT64_C(0x0807060504030201));
+    free(req.data.bytes);
+    req = (Request){.command=LEAVE_ROOM};
+    assert(decode_reply(&req,result,8)==SERVER_FAILURE);
+    free(req.data.bytes);
+    req = (Request){.command=SET_INTERNAL};
+    assert(!decode_reply(&req,result,1) && decode_reply(&req,result,2)==SERVER_FAILURE);
+    puts("PASS leave, room data requests, masks, snapshots and status-only replies");
+}

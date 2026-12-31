@@ -7,7 +7,7 @@
 extern "C" {
 #endif
 
-#define RPCN_PROTO_ABI 4u
+#define RPCN_PROTO_ABI 5u
 /* RPCN body capacities include status (replies only) and length prefix. */
 enum { RPCN_SIGNAL_REPLY_MAX = 256, RPCN_NOTIFICATION_MAX = 65536 };
 #define RPCN_PROTO_ENTRY "rpcn_proto_get_api"
@@ -126,6 +126,22 @@ typedef struct {
 /* Room, members and byte ranges remain valid only during the sink call. */
 typedef int32_t (__cdecl *RpcnProtoEnterSink)(void*, const RpcnProtoInternalRoom*);
 
+enum { RPCN_PROTO_LEAVE = 16, RPCN_PROTO_EXTERNAL_LIST = 18,
+       RPCN_PROTO_SET_EXTERNAL = 19, RPCN_PROTO_GET_INTERNAL = 20, RPCN_PROTO_SET_INTERNAL = 21 };
+
+typedef struct {
+    uint64_t room, password_mask;
+    RpcnProtoBytes presence;
+    uint32_t flag_filter, flags;
+    uint32_t room_count, id_count, int_count, group_count;
+    uint8_t has_mask;
+    uint64_t rooms[RPCN_PROTO_ITEMS];
+    uint16_t ids[RPCN_PROTO_ITEMS];
+    RpcnProtoIntAttr ints[RPCN_PROTO_ITEMS];
+    RpcnProtoGroup groups[RPCN_PROTO_ITEMS];
+    RpcnProtoBins bins, searchable;
+} RpcnProtoRoomRequest;
+
 typedef struct {
     uint32_t abi_version;
     uint32_t struct_size;
@@ -139,6 +155,11 @@ typedef struct {
     /* Commands 14 and 15 use the same framing and return conventions as 17. */
     int32_t (__cdecl *encode_enter)(uint32_t, const RpcnProtoEnter*, uint8_t*, uint32_t);
     int32_t (__cdecl *decode_enter)(uint32_t, const uint8_t*, uint32_t, RpcnProtoEnterSink, void*);
+    /* Leave, external list/update, internal read/update. Status-only replies
+       and the little-endian leave result stay in C. */
+    int32_t (__cdecl *encode_room)(uint32_t, const RpcnProtoRoomRequest*, uint8_t*, uint32_t);
+    int32_t (__cdecl *decode_external)(const uint8_t*, uint32_t, RpcnProtoRoomSink, void*);
+    int32_t (__cdecl *decode_internal)(const uint8_t*, uint32_t, RpcnProtoEnterSink, void*);
 } RpcnProtoApi;
 
 typedef const RpcnProtoApi* (__cdecl *RpcnProtoGetApi)(uint32_t abi_version);

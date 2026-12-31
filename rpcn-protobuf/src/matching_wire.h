@@ -11,7 +11,7 @@ using google::protobuf::internal::WireFormatLite;
 // Generated uint32 fields lose high bits before their accessors run. Check
 // the original wire width of the PS3 uint8/uint16 wrappers only. Skip all
 // other fields (including opaque binary attributes) via Protobuf Lite.
-enum class Scope { Reply, Room, Group, Attribute, U8, U16,
+enum class Scope { Reply, ExternalList, Room, Group, Attribute, U8, U16,
                    Create, Join, Internal, Member, RoomAttr, MemberAttr, Peer, Endpoint };
 inline bool check_widths(CodedInputStream& in, Scope scope)
 {
@@ -29,7 +29,8 @@ inline bool check_widths(CodedInputStream& in, Scope scope)
         }
         const auto field = tag >> 3;
         auto nested = scope;
-        if (scope == Scope::Reply && field == np2_structs::SearchRoomResponse::kRoomsFieldNumber)
+        if ((scope == Scope::Reply && field == np2_structs::SearchRoomResponse::kRoomsFieldNumber) ||
+            (scope == Scope::ExternalList && field == np2_structs::GetRoomDataExternalListResponse::kRoomsFieldNumber))
             nested = Scope::Room;
         else if (scope == Scope::Room) {
             switch (field) {

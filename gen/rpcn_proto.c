@@ -36,13 +36,15 @@ static BOOL CALLBACK load_module(PINIT_ONCE init, PVOID param, PVOID* context)
     else if (!table->decode_endpoint || !table->decode_helper) reason = "missing decoder";
     else if (!table->encode_search || !table->decode_search) reason = "missing search codec";
     else if (!table->encode_enter || !table->decode_enter) reason = "missing create/join codec";
+    else if (!table->encode_room || !table->decode_external || !table->decode_internal)
+        reason = "missing room data codec";
     if (reason) {
         fprintf(stderr, "[RPCN] rpcn-protobuf.dll rejected (%s), using C codecs.\n", reason);
         FreeLibrary(mod);
     } else {
         /* Retain the module for the lifetime of all RPCN workers and callbacks. */
         api = table;
-        fprintf(stderr, "[RPCN] Protobuf DLL ABI %u loaded. Signaling, search, create and join via Protobuf.\n", RPCN_PROTO_ABI);
+        fprintf(stderr, "[RPCN] Protobuf DLL ABI %u loaded. Signaling and room commands 14-21 via Protobuf.\n", RPCN_PROTO_ABI);
     }
     return TRUE;
 }
