@@ -225,9 +225,10 @@ static Tex g_tex[NTEX];
 #define NTEXHASH 2048
 static int g_texhead[NTEXHASH];
 static uint64_t g_tex_drain;
-static uint64_t g_tex_epoch=1;
+static uint64_t g_tex_epoch=1, g_data_epoch=1;
 static uint32_t g_tex_pages[65536/32];
-void rsxd_guest_sync(void){ g_tex_epoch++; }
+void rsxd_guest_sync(void){ g_tex_epoch++; g_data_epoch++; }
+void rsxd_label_sync(void){ g_tex_epoch++; }
 #define TBUF_CAP (64u<<20)
 static VkBuffer g_tbuf; static VkDeviceMemory g_tmem; static uint8_t* g_tptr;
 static uint32_t g_toff;
@@ -824,6 +825,7 @@ static void tstage_settle(void){
 static void wb_drain(int slot, int dump){
     if(!g_wbn[slot] || g_wbcmd[slot] < 0){ g_wbn[slot]=0; g_wbcmd[slot]=-1; return; }
     cmd_retire_seq(g_wbcmd[slot],g_wbseq[slot]);
+    g_data_epoch++;
     for(int k=0;k<g_wbn[slot];k++){
         const WbEnt* e=&g_wbent[slot][k];
         if(!e->isf){
@@ -2262,12 +2264,19 @@ static Tex* tex_get(uint32_t unit){
 
 typedef struct {
     uint32_t ea, fmt, rect, pitch;
-    uint64_t content_hash, checked;
+    uint64_t content_hash, checked, data_epoch, probe;
     VkImage img; VkDeviceMemory mem; VkImageView view;
     uint64_t last_frame, use_frame; int ready; uint32_t w,h;
 } VTex;
 #define NVTEX 64
+#define VTEX_PROBE_BYTES 65536u
 static VTex g_vtex[NVTEX];
+static uint64_t vtex_probe(const uint8_t* p, uint64_t bytes){
+    uint64_t h=0xcbf29ce484222325ull;
+    for(uint64_t page=0;page*4096+4096<=bytes;page++)
+        h=hash_wide(p+page*4096+(page*37&63)*64,64,h);
+    return hash_wide(p+bytes-64,64,h);
+}
 
 static VkImageView vtex_get(uint32_t unit){
     { static int vw=-1; if(vw<0) vw=config_advanced("PS3_RSX_VTEXWHITE")?1:0;
@@ -2311,6 +2320,19 @@ static VkImageView vtex_get(uint32_t unit){
             return c2->view;
         }
     }
+    uint64_t span=(uint64_t)(h-1)*pitch+row_bytes, probe=0;
+    if(span>=VTEX_PROBE_BYTES){
+        probe=vtex_probe(pixels,span);
+        for(int i=0;i<NVTEX;i++){
+            VTex* c2=&g_vtex[i];
+            if(c2->ready&&c2->data_epoch==g_data_epoch&&c2->probe==probe&&c2->ea==ea&&
+               c2->fmt==fmtw&&c2->rect==t->image_rect&&c2->pitch==pitch){
+                c2->last_frame=c2->use_frame=g_frame;
+                c2->checked=g_tex_epoch;
+                return c2->view;
+            }
+        }
+    }
 
     /* The terrain streamer can update a few heights at the same guest address.
        Hash every texel so these writes invalidate the cached image. */
@@ -2325,6 +2347,7 @@ static VkImageView vtex_get(uint32_t unit){
             if(c2->content_hash==content_hash){
                 c2->last_frame=c2->use_frame=g_frame;
                 c2->checked=g_tex_epoch;
+                c2->data_epoch=g_data_epoch; c2->probe=probe;
                 return c2->view;
             }
             x=c2; break;
@@ -2399,6 +2422,7 @@ static VkImageView vtex_get(uint32_t unit){
     g_toff+=need;
     x->ea=ea; x->fmt=fmtw; x->rect=t->image_rect; x->pitch=pitch;
     x->content_hash=content_hash; x->checked=g_tex_epoch;
+    x->data_epoch=g_data_epoch; x->probe=probe;
     tex_pages_mark(ea,(h-1)*pitch+row_bytes);
     x->ready=1; x->last_frame=x->use_frame=g_frame;
     { static long nv2; if(texture_debug_level() && ++nv2<=64)
@@ -2630,8 +2654,8 @@ static uint32_t* tmp_idx(uint32_t need){
 #include "vk_mlaa.inc"
 #include "vk_dres.inc"
 
-void rsxd_m2m(void){  DP_T0(t); g_fp_epoch++; g_tex_epoch++; rsxd_m2m_inner(); DP_T1(DP_XFER,t); }
-void rsxd_blit(void){ DP_T0(t); rsxd_blit_inner(); DP_T1(DP_XFER,t); }
+void rsxd_m2m(void){  DP_T0(t); g_fp_epoch++; rsxd_guest_sync(); rsxd_m2m_inner(); DP_T1(DP_XFER,t); }
+void rsxd_blit(void){ DP_T0(t); g_data_epoch++; rsxd_blit_inner(); DP_T1(DP_XFER,t); }
 
 static void ring_flush(void){
     static long n; if(n++<16)
@@ -3513,7 +3537,7 @@ void rsxd_i2d_word(uint32_t arg){
     uint64_t doff=(uint64_t)dea+(uint64_t)row*pitch+(uint64_t)col*bpp;
     if(doff+4>g_mem_size) return;
     uint8_t* d=g_base+doff;
-    if(g_tex_pages[(doff>>16)>>5]>>((doff>>16)&31)&1) g_tex_epoch++;
+    if(g_tex_pages[(doff>>16)>>5]>>((doff>>16)&31)&1) rsxd_guest_sync();
     if(bpp==4){
         d[0]=(uint8_t)(arg>>24); d[1]=(uint8_t)(arg>>16);
         d[2]=(uint8_t)(arg>>8);  d[3]=(uint8_t)arg;
@@ -3906,7 +3930,7 @@ static int rsxd_flip_present_inner(uint32_t disp_ea, uint32_t w, uint32_t h){
     tex_retire();
     g_frame++;
     g_fp_epoch++;
-    g_tex_epoch++;
+    rsxd_guest_sync();
     { static int fmark=-1;
       if(fmark<0) fmark=(config_advanced("PS3_RSX_TEXDBG")||config_advanced("PS3_RSX_QPROBE")||
                          config_advanced("PS3_RSX_ZPROBE"))?1:0;

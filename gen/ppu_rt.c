@@ -3045,6 +3045,7 @@ static long long gcm_flip_period(long long ticks_per_second){
 
 void   rsxd_bench_reset(void);
 void   rsxd_guest_sync(void);
+void   rsxd_label_sync(void);
 int    rsxd_compute_mlaa(uint32_t ea);
 double rsxd_bench_line(char* out, size_t cap, int frames);
 
@@ -3398,7 +3399,8 @@ static DWORD WINAPI gcm_vblank_main(LPVOID p){
                     for(uint32_t i=0;i<cnt && o!=put;i++,o+=4,aea+=4,arun-=4){
                         if(arun<4){ aea=gcm_ioff2ea_run(o,&arun); if(!aea) break; }
                         uint32_t arg=PPU_LW(g_base,aea), m=mth+(ni?0:i*4);
-                        if(m==0x050||m==0x068||m==0x06c||m==0x1d70||m==0x1d74||m==0xeb00) rsxd_guest_sync();
+                        if(m==0x068||m==0xeb00) rsxd_guest_sync();
+                        else if(m==0x050||m==0x06c||m==0x1d70||m==0x1d74) rsxd_label_sync();
                         if(m==0x050){ PPU_STW(g_base,gcm_ctrl_ea+8,arg); }
                         else if(m==0x064||m==0x1d6c) sem_off=arg;
                         else if(m==0x068){
