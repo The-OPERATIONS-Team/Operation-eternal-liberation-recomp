@@ -7,7 +7,7 @@
 extern "C" {
 #endif
 
-#define RPCN_PROTO_ABI 6u
+#define RPCN_PROTO_ABI 7u
 /* RPCN body capacities include status (replies only) and length prefix. */
 enum { RPCN_SIGNAL_REPLY_MAX = 256, RPCN_NOTIFICATION_MAX = 65536 };
 #define RPCN_PROTO_ENTRY "rpcn_proto_get_api"
@@ -157,6 +157,28 @@ typedef struct {
 typedef int32_t (__cdecl *RpcnProtoNoticeSink)(void*, const RpcnProtoNotice*);
 typedef int32_t (__cdecl *RpcnProtoMemberSink)(void*, const RpcnProtoMember*, uint32_t);
 
+enum { RPCN_TUS_SET_VARS = 38, RPCN_TUS_GET_VARS = 39, RPCN_TUS_ADD = 42,
+       RPCN_TUS_SET_DATA = 45, RPCN_TUS_GET_DATA = 46, RPCN_TUS_SLOTS = 64,
+       RPCN_TUS_DATA_MAX = 1024 * 1024, RPCN_TUS_INFO_MAX = 384 };
+
+typedef struct {
+    RpcnProtoBytes user, author, data, info;
+    uint64_t date;
+    uint32_t has_date, count;
+    uint32_t slots[RPCN_TUS_SLOTS];
+    int64_t values[RPCN_TUS_SLOTS];
+} RpcnProtoTusRequest;
+
+typedef struct {
+    RpcnProtoBytes owner, author, info, data;
+    uint64_t timestamp;
+    int64_t value, old_value;
+    uint32_t present;
+} RpcnProtoTusResult;
+
+/* Synchronous only. Copy all bytes needed by later chunk reads in the sink. */
+typedef int32_t (__cdecl *RpcnProtoTusSink)(void*, const RpcnProtoTusResult*, uint32_t);
+
 typedef struct {
     uint32_t abi_version;
     uint32_t struct_size;
@@ -177,6 +199,8 @@ typedef struct {
     int32_t (__cdecl *decode_internal)(const uint8_t*, uint32_t, RpcnProtoEnterSink, void*);
     int32_t (__cdecl *decode_members)(uint32_t, const uint8_t*, uint32_t, RpcnProtoMemberSink, void*);
     int32_t (__cdecl *decode_notice)(uint32_t, uint64_t, const uint8_t*, uint32_t, RpcnProtoNoticeSink, void*);
+    int32_t (__cdecl *encode_tus)(uint32_t, const RpcnProtoTusRequest*, uint8_t*, uint32_t);
+    int32_t (__cdecl *decode_tus)(uint32_t, const uint8_t*, uint32_t, uint32_t, RpcnProtoTusSink, void*);
 } RpcnProtoApi;
 
 typedef const RpcnProtoApi* (__cdecl *RpcnProtoGetApi)(uint32_t abi_version);

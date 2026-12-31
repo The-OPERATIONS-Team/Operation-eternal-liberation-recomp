@@ -3,7 +3,7 @@ import os, sys, tempfile
 import hashlib, secrets, socket, ssl, struct, subprocess, time
 from pathlib import Path
 if len(sys.argv) not in (3, 4):
-    sys.exit("Usage: test-p2p.py RPCN_DIRECTORY PROBE_EXE [default-mesh|password]")
+    sys.exit("Usage: test-p2p.py RPCN_DIRECTORY PROBE_EXE [default-mesh|password|tus]")
 rpcn=Path(sys.argv[1]).resolve()
 exe=Path(sys.argv[2]).resolve()
 dll = os.environ.get('RPCN_TEST_DLL')
@@ -31,11 +31,7 @@ def start(exe,args,cwd,log):
         p=subprocess.Popen([str(exe),*args],cwd=cwd,stdout=output,stderr=subprocess.STDOUT,creationflags=subprocess.CREATE_NO_WINDOW)
     children.append(p)
     return p
-try:
-    with socket.socket() as check:
-        check.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
-        check.bind(('127.0.0.1', port))
-    srv=start(rpcn/'rpcn.exe',[],rpcn,base/'p2p-server.log')
+def wait_server(srv):
     for _ in range(100):
         try:
             with socket.create_connection(('127.0.0.1',port),.3): break
@@ -45,6 +41,12 @@ try:
     else:
         raise RuntimeError('Local RPCN did not start')
     assert srv.poll() is None
+try:
+    with socket.socket() as check:
+        check.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        check.bind(('127.0.0.1', port))
+    srv=start(rpcn/'rpcn.exe',[],rpcn,base/'p2p-server.log')
+    wait_server(srv)
     for role in ('host','guest'):
         d=base/('p2p-'+role)
         d.mkdir(exist_ok=True)
@@ -65,6 +67,21 @@ try:
         (d/'config.ini').write_text(f'[RPCN]\nBindAddress={ip}\nHost=127.0.0.1\nPort={port}\nNpId={who}\nPassword="{pw}"\n',
                                    encoding='utf-8')
         log=base/('p2p-'+role+'.log')
+        if sys.argv[3:] == ['tus']:
+            with (d/'config.ini').open('a') as ini:
+                ini.write('[GameServer]\nUrl=http://127.0.0.1\n')
+            for mode in ('write', 'read'):
+                child=start(d/exe.name,[mode],d,log)
+                assert child.wait(30)==0,log.read_text()
+                marker = 'Protobuf DLL ABI 7 loaded' if dll else 'rpcn-protobuf.dll unavailable'
+                assert marker in log.read_text(),log.read_text()
+                print('TUS',mode,'passed',marker)
+                if mode == 'write':
+                    srv.terminate()
+                    srv.wait(5)
+                    srv=start(rpcn/'rpcn.exe',[],rpcn,base/'tus-restart.log')
+                    wait_server(srv)
+            sys.exit(0)
         restart = role == 'host' and len(sys.argv) == 3
         if restart:
             (d/'restart-server').touch()
@@ -92,7 +109,7 @@ try:
     for _ in range(100):
         logs = [(base/f'{directory.name}.log').read_text() for _, directory in probes]
         if all('datagram peer ready' in output for output in logs):
-            marker = 'Protobuf DLL ABI 6 loaded' if dll else 'rpcn-protobuf.dll unavailable'
+            marker = 'Protobuf DLL ABI 7 loaded' if dll else 'rpcn-protobuf.dll unavailable'
             assert all(marker in output for output in logs), logs
             break
         assert all(proc.poll() is None for proc, _ in probes), '\n'.join(logs)

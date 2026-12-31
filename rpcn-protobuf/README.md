@@ -1,14 +1,14 @@
 # RPCN 34 Protobuf DLL
 
-This optional Windows x64 module belongs to ACI-CN-Recomp. Stage 05D loads
-ABI 6 before the RPCN worker starts. The DLL handles command 27 replies,
+This optional Windows x64 module belongs to ACI-CN-Recomp. Stage 06 loads
+ABI 7 before the RPCN worker starts. The DLL handles command 27 replies,
 notification 12, the Protobuf messages for Matching2 commands 14–24,
-the command 62 reply, and room notifications 0–4. C handles framing,
-fixed-format fields, the leave result, status-only replies and TUS.
+the command 62 reply, room notifications 0–4 and TUS commands 38, 39, 42, 45 and 46. C handles framing,
+fixed-format fields, the leave result, status-only replies and transaction storage.
 Deploy game.exe and rpcn-protobuf.dll together. No configuration changes
 are needed.
 
-If the DLL is absent or incompatible (including ABI 1–5), the existing C
+If the DLL is absent or incompatible (including ABI 1–6), the existing C
 codecs remain active for the process lifetime. A rejected message does not
 trigger a second decode or network request.
 
@@ -126,3 +126,18 @@ The differential probe injects framed prost samples for all five room
 notifications into the game dispatcher. It checks event bytes, relocation
 offsets, membership and room state. A destruction event is tested this way
 because the local server transfers ownership while other members remain.
+
+### Stage 06 cloud save integration test
+
+Build the C probe with the same sources and flags as the P2P probe, replacing
+tests/p2p-probe.c with gen/game_tus.c and tests/tus-probe.c. Keep assertions
+enabled. Use a disposable RPCN 34 directory with registration enabled on
+127.0.0.1 port 43133. This test creates an account, writes synthetic data,
+restarts its local server and verifies persistence in a fresh process.
+
+```powershell
+$env:RPCN_TEST_DLL = 'Build/Release/rpcn-protobuf.dll'
+python tests/test-p2p.py Build/Temp/rpcn34-lab Build/Temp/tus06.exe tus
+Remove-Item Env:RPCN_TEST_DLL
+python tests/test-p2p.py Build/Temp/rpcn34-lab Build/Temp/tus06.exe tus
+```

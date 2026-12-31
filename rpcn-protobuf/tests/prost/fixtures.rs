@@ -399,4 +399,41 @@ fn main() {
             ..Default::default()
         },
     );
+
+    let user = Some(TusUser {
+        npid: "User1".into(),
+        vuser: false,
+    });
+    emit(
+        "tus_vars",
+        TusSetMultiSlotVariableRequest {
+            user: user.clone(),
+            slot_id_array: vec![0, 5, 10],
+            variable_array: vec![-12, 0, 42],
+        },
+    );
+    emit(
+        "tus_set",
+        TusSetDataRequest {
+            user,
+            slot_id: 1,
+            data: vec![0, 1, 2, 3],
+            info: vec![7, 0],
+            is_last_changed_date: vec![0],
+            is_last_changed_author_id: "User1".into(),
+        },
+    );
+    emit(
+        "tus_get",
+        TusData {
+            status: Some(TusDataStatus {
+                owner_id: "User1".into(),
+                has_data: true,
+                last_changed_date: 123,
+                last_changed_author_id: "User1".into(),
+                info: vec![7, 0],
+            }),
+            data: vec![0, 1, 2, 3],
+        },
+    );
 }

@@ -9,6 +9,7 @@ void compare_search(void);
 void compare_enter(void);
 void compare_room_data(void);
 void compare_members(void);
+void compare_tus(void);
 
 static void check_endpoint(const uint8_t* bytes, uint32_t size, uint16_t expected)
 {
@@ -151,6 +152,7 @@ int wmain(int argc, wchar_t** argv)
     compare_enter();
     compare_room_data();
     compare_members();
+    compare_tus();
     check_helper_udp();
     // Reverse the field order and cover every representable guest port.
     for (uint32_t port = 0; port <= UINT16_MAX; ++port) {

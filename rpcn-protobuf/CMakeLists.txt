@@ -37,11 +37,11 @@ add_custom_command(OUTPUT np2_structs.pb.cc np2_structs.pb.h
 add_library(rpcn-schema STATIC np2_structs.pb.cc np2_structs.pb.h)
 target_include_directories(rpcn-schema PUBLIC "${CMAKE_CURRENT_BINARY_DIR}")
 target_link_libraries(rpcn-schema PUBLIC protobuf::libprotobuf-lite utf8_validity)
-add_library(rpcn-protobuf SHARED src/exports.cpp src/search.cpp src/enter.cpp)
+add_library(rpcn-protobuf SHARED src/exports.cpp src/search.cpp src/enter.cpp src/tus.cpp)
 # Keep ABI and generated-header dependencies even when Ninja cannot parse
 # the localized /showIncludes prefix of the installed MSVC language pack.
 set(abi_header "${CMAKE_CURRENT_SOURCE_DIR}/../gen/rpcn_proto.h")
-set_property(SOURCE src/exports.cpp src/search.cpp src/enter.cpp APPEND PROPERTY OBJECT_DEPENDS
+set_property(SOURCE src/exports.cpp src/search.cpp src/enter.cpp src/tus.cpp APPEND PROPERTY OBJECT_DEPENDS
   "${abi_header}" "${CMAKE_CURRENT_SOURCE_DIR}/src/matching_wire.h" "${CMAKE_CURRENT_BINARY_DIR}/np2_structs.pb.h")
 target_include_directories(rpcn-protobuf PRIVATE ../gen)
 target_link_libraries(rpcn-protobuf PRIVATE rpcn-schema)
@@ -70,7 +70,7 @@ if(RPCN_PROTO_TESTS)
       "-Dprobe=$<TARGET_FILE:proto-probe>" "-Dscenario=${scenario}"
       "-Ddll=${dll}" "-Dexpected=${expected}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/run.cmake")
   endfunction()
-  loader_test(valid "$<TARGET_FILE:rpcn-protobuf>" "ABI 6 loaded")
+  loader_test(valid "$<TARGET_FILE:rpcn-protobuf>" "ABI 7 loaded")
   loader_test(missing "" "Win32 126")
   loader_test(x86 "$ENV{SystemRoot}/SysWOW64/version.dll" "Win32 193")
   foreach(mock NO_ENTRY WRONG_ABI SHORT_TABLE NO_DECODER NO_SEARCH)
@@ -88,7 +88,7 @@ if(RPCN_PROTO_TESTS)
   if(RPCN_TEST_CLANG)
     set(gen "${CMAKE_CURRENT_SOURCE_DIR}/../gen")
     set(probe "${CMAKE_CURRENT_BINARY_DIR}/compare.exe")
-    set(sources tests/compare.c tests/attributes.c
+    set(sources tests/compare.c tests/attributes.c tests/tus.c
       ${gen}/config.c ${gen}/settings.c ${gen}/rpcn_password.c ${gen}/rpcn.c ${gen}/rpcn_proto.c)
     file(GLOB headers CONFIGURE_DEPENDS "${gen}/*.h")
     add_custom_command(OUTPUT "${probe}"
@@ -96,7 +96,7 @@ if(RPCN_PROTO_TESTS)
         "-I${gen}" ${sources} -o "${probe}" -lws2_32 -lsecur32 -lcrypt32 -lbcrypt
       WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
       DEPENDS ${sources} ${headers} tests/abi.h tests/fixtures.h
-        ${gen}/game_p2p.c ${gen}/game_matching.c VERBATIM)
+        ${gen}/game_p2p.c ${gen}/game_matching.c ${gen}/game_tus.c VERBATIM)
     add_custom_target(guest-compare ALL DEPENDS "${probe}")
     add_test(NAME guest-compare COMMAND "${probe}" "$<TARGET_FILE:proto-oracle>")
   endif()
