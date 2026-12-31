@@ -56,16 +56,41 @@ python tests/test-p2p.py Build/Temp/rpcn34-lab Build/Temp/probe34.exe
 python tests/test-p2p.py Build/Temp/rpcn34-lab Build/Temp/probe34.exe default-mesh
 ~~~
 
-### 02　接入 Protobuf Lite 构建
+### 02　在同一仓库内独立构建 Protobuf DLL
 
-1. 核对来源许可和署名要求，将上述定义固定到 `protocol/rpcn/np2_structs.proto`，记录服务端提交及 blob。构建不依赖本机的服务端目录。
-2. 为 [gen/CMakeLists.txt](../gen/CMakeLists.txt) 增加独立的 C++17 静态库目标 `rpcn_proto`。固定配套的 protoc、protobuf::libprotobuf-lite 和传递依赖，采用与游戏一致的 x64、Clang 和 MSVC CRT 配置。用 CMake 自定义命令从 proto 生成 .pb.cc 和 .pb.h，显式声明输入、输出和目标依赖。只链接到 game 和相关测试，避免 rsxreplay 引入网络依赖。
-3. 同步更新 [tools/generate.py](../tools/generate.py) 的 sync_runtime 或使用明确的源码根目录参数。分别验证直接从 gen 构建和 --out 指向 Build/Temp 的构建。生成文件放在 CMake 二进制目录下，依赖和中间产物留在 Build/Temp。正式目录只放运行所需文件。
-4. 验收：干净构建通过，重复构建不重复生成，修改协议可触发重新生成。检查 game.exe 依赖和启动情况，并确认 rsxreplay 可独立运行。
+协议只供 ACI-CN-Recomp 使用。DLL 源码、协议、C 接口与游戏调用方在同一仓库中一起评审和发布，无需第二个仓库或 Git 子模块。保留现有工具和游戏的构建入口。新增的 C++ 编译、protoc 和 Protobuf 依赖仅由 DLL 子项目管理。
 
-### 03　建立 C ABI 与对照测试
+#### 02A　目录与协议来源
 
-- 新增 `rpcn_proto.h` 和 C++ 实现，向 C 暴露固定宽度整数、带长度的字节区、明确的状态码及释放接口。C++ 类型、分配器和异常均不跨 ABI。让调用方提供输出缓冲区或明确持有解码对象，约定线程与生命周期。
+| 仓库内路径 | 职责 |
+|---|---|
+| `rpcn-protobuf/CMakeLists.txt` | 独立 CMake 入口，生成 x64 的 `rpcn-protobuf.dll` |
+| `rpcn-protobuf/proto/np2_structs.proto` | 核对许可和署名要求后固定服务端定义，记录来源提交和 blob |
+| `rpcn-protobuf/src/`、`rpcn-protobuf/tests/` | C++ 实现、导出入口和 DLL 单元测试 |
+| `gen/rpcn_proto.h` | 双方共用的唯一纯 C ABI 定义，DLL 通过源码相对路径引用 |
+| `gen/rpcn_proto.c` | 游戏侧模块加载、版本校验与接口选择 |
+| `Build/Temp/rpcn-protobuf/` | 第三方依赖、生成的 .pb.cc 和 .pb.h、中间产物及测试版本 |
+| `Build/Release/rpcn-protobuf.dll` | 验证后与 game.exe 一同发布，不提交二进制 |
+
+#### 02B　隔离构建依赖
+
+- 用 `cmake -S rpcn-protobuf -B Build/Temp/rpcn-protobuf` 单独配置。固定兼容的 protoc、Protobuf Lite 和传递依赖。用 CMake 自定义命令声明协议输入、生成输出及工具依赖。DLL 内部静态链接 Lite 和配套库，检查最终导入表。
+- [gen/CMakeLists.txt](../gen/CMakeLists.txt) 只给 game 增加 C 加载器。[tools/generate.py](../tools/generate.py) 的 sync_runtime 同步 C 文件和共享头。游戏不链接 DLL 导入库，不包含生成的 C++ 头，也不查找 Protobuf。rsxreplay 不加载 DLL。
+- 验收时分别测试 DLL 干净构建、增量构建和协议变更后重新生成。在未安装 Protobuf 的环境下验证游戏原地构建和 --out 构建，确认离线启动不依赖 DLL。
+
+#### 02C　纯 C ABI
+
+仅导出 `rpcn_proto_get_api`，按 ABI 版本返回包含结构大小和函数指针的接口表。ABI 版本与 RPCN 协议版本 34 分开管理。固定调用约定，字段使用定宽整数和带长度的缓冲区。优先使用调用方缓冲区，DLL 分配的内存由 DLL 释放。禁止 C++ 类型与异常跨越 ABI。异步事务必须明确持有返回数据，不能引用临时消息对象。
+
+#### 02D　加载与回退
+
+仅启用 RPCN 时，从 game.exe 所在目录构造绝对路径，通过 LoadLibraryExW 和 GetProcAddress 加载，校验入口、版本、表大小及必需函数。在线程启动前选定实现，模块保持加载至所有事务结束。迁移期间对尚未接入的模块或加载失败使用现有手写实现，并记录原因。解析失败沿原错误路径返回，不切换实现重发请求。
+
+阶段 07 移除旧实现后，DLL 缺失或不兼容时明确提示联机不可用，保留离线启动。测试覆盖缺失、错误架构、缺少导出、ABI 不匹配和正常加载。
+
+### 03　编解码一致性与 ABI 对照测试
+
+- 使用纯 C 测试程序动态加载 DLL，验证接口表、跨线程调用、缓冲区不足、对象释放和重复初始化。用同一份头文件编译 C 与 C++ 测试，核对结构尺寸和字段偏移。
 - C 层继续处理 PS3 大端内存、指针修正、回调和现有错误码。C++ 层负责消息构造、解析和字段校验。使用 ByteSizeLong 预检长度，在转换为 int 前检查上限。保留现有请求、回复、通知和数组容量约束。
 - 以服务端 prost 生成的固定样本验证新旧实现。比较字段语义、重复项顺序、包装消息的缺失与显式零值，以及最终写入的 PS3 数据。覆盖空数据、内嵌零、未知字段、截断、超长和非法数值。相同语义的序列化字节顺序可以不同。
 - 仅在测试中双路解码或离线对比编码结果。一次用户操作只提交一次网络请求，尤其是建房、入房和存档写入。
@@ -91,7 +116,7 @@ python tests/test-p2p.py Build/Temp/rpcn34-lab Build/Temp/probe34.exe default-me
 
 - 确认所有调用点迁移完成，再移除 [matching_proto.h](../gen/matching_proto.h)、TUS 重复编解码逻辑及构建脚本中的旧引用。检查游戏、测试探针和独立输出目录的所有构建入口。
 - 在隔离环境执行双进程测试的无参数模式与 default-mesh 模式、旧样本回放、ASan 生命周期测试及反复建房和离房测试。记录包大小、请求延迟、内存占用和可执行文件大小。
-- 使用目标 RPCN 34 服务器做最终登录、联机及只读存档确认。完成验收后再替换 Build/Release，保留原 config.ini 和可回退版本。
+- 使用目标 RPCN 34 服务器做最终登录、联机及只读存档确认。完成验收后配套发布 game.exe 与 rpcn-protobuf.dll，保留原 config.ini 和可回退版本。
 
 ## 回退策略
 
