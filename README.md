@@ -169,7 +169,7 @@ In the immersive view the game draws buildings, terrain and trees wherever you l
 
 ### RPCN sign-in
 
-Fill in the `[RPCN]` section to use RPCN protocol 32. Leave `Host` blank for offline mode.
+Fill in the `[RPCN]` section to use RPCN protocol 34. Servers advertising a different protocol are rejected before credentials are sent. Leave `Host` blank for offline mode.
 
 | Key | Value |
 | --- | --- |

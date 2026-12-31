@@ -31,6 +31,9 @@ def start(exe,args,cwd,log):
     children.append(p)
     return p
 try:
+    with socket.socket() as check:
+        check.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        check.bind(('127.0.0.1', port))
     srv=start(rpcn/'rpcn.exe',[],rpcn,base/'p2p-server.log')
     for _ in range(100):
         try:
@@ -38,15 +41,18 @@ try:
         except OSError:
             assert srv.poll() is None
             time.sleep(.1)
+    else:
+        raise RuntimeError('Local RPCN did not start')
+    assert srv.poll() is None
     for role in ('host','guest'):
         d=base/('p2p-'+role)
         d.mkdir(exist_ok=True)
         who='AciM'+secrets.token_hex(4)
-        pw=secrets.token_hex(30) if role=='host' else '  密码=;' + secrets.token_hex(72) + '  '
+        pw=secrets.token_hex(30) if role=='host' else '  瀵嗙爜=;' + secrets.token_hex(72) + '  '
         digest=hashlib.pbkdf2_hmac('sha3_256', pw.encode('utf-8'),
             b"No matter where you go, everybody's connected.", 200_000).hex().upper()
         with socket.create_connection(('127.0.0.1',port),5) as raw, ctx.wrap_socket(raw,server_hostname='localhost') as sock:
-            assert packet(sock)[3]==struct.pack('<I',32)
+            assert packet(sock) == (3, 0, 0, struct.pack('<I', 34))
             body=b'\0'.join([who.encode(),digest.encode(),who.encode(),b'https://example.invalid/avatar',who.encode()+b'@example.invalid',b''])
             sock.sendall(struct.pack('<BHIQ',0,2,15+len(body),1)+body)
             assert packet(sock)[3][0]==0
@@ -56,14 +62,29 @@ try:
         (d/'config.ini').write_text(f'[RPCN]\nBindAddress={ip}\nHost=127.0.0.1\nPort={port}\nNpId={who}\nPassword="{pw}"\n',
                                    encoding='utf-8')
         log=base/('p2p-'+role+'.log')
+        restart = role == 'host' and len(sys.argv) == 3
+        if restart:
+            (d/'restart-server').touch()
         child=start(d/exe.name,[role,*sys.argv[3:]],d,log)
         if role=='host':
             host=child
-            for _ in range(100):
+            if restart:
+                for _ in range(120):
+                    if 'ready for restart' in log.read_text(): break
+                    assert host.poll() is None, log.read_text()
+                    time.sleep(.1)
+                else: raise RuntimeError('Host login failed')
+                srv.terminate()
+                srv.wait(5)
+                srv=start(rpcn/'rpcn.exe',[],rpcn,base/'p2p-restart.log')
+            for _ in range(280):
                 if 'host ready' in log.read_text(): break
                 assert host.poll() is None,log.read_text()
                 time.sleep(.1)
             else: raise RuntimeError('Host did not create room')
+            if restart:
+                assert 'Reconnected (protocol 34)' in log.read_text()
+                assert 'post-reconnect search passed' in log.read_text()
     probes = ((host, base/'p2p-host'), (child, base/'p2p-guest'))
     for _ in range(100):
         logs = [(base/f'{directory.name}.log').read_text() for _, directory in probes]

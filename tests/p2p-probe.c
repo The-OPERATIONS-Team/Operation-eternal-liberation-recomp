@@ -217,7 +217,19 @@ int main(int argc, char** argv)
     setvbuf(stdout,NULL,_IONBF,0);
     rpcn_start();
     for (int i=0; i<500 && rpcn_status()==RPCN_CONNECTING; i++) Sleep(20);
+    if (!strcmp(argv[1],"reject")) {
+        assert(rpcn_status()==RPCN_FAILED);
+        return 0;
+    }
     assert(rpcn_status()==RPCN_ONLINE);
+    int restart = GetFileAttributesA("restart-server") != INVALID_FILE_ATTRIBUTES;
+    if (restart) {
+        puts("ready for restart");
+        for (int i=0; i<500 && rpcn_status()==RPCN_ONLINE; i++) Sleep(20);
+        assert(rpcn_status()==RPCN_RECONNECTING);
+        for (int i=0; i<800 && rpcn_status()==RPCN_RECONNECTING; i++) Sleep(20);
+        assert(rpcn_status()==RPCN_ONLINE);
+    }
     memcpy(guest+0x40,"NPWR04428",9);
     assert(!call("CreateContext",0,0x40,0,0x80));
     ctx_id=PPU_LH(guest,0x80);
@@ -231,6 +243,15 @@ int main(int argc, char** argv)
     request("GetWorldInfoList"); event(2);
     unsigned world=PPU_LW(guest,PPU_LW(guest,0x1000));
     assert(world == 65537);
+    if (restart) {
+        memset(guest+0x200,0,112);
+        PPU_STW(guest,0x200,3);
+        PPU_STW(guest,0x204,world);
+        PPU_STW(guest,0x210,1);
+        PPU_STW(guest,0x214,20);
+        request("SearchRoom"); event(0x106);
+        puts("post-reconnect search passed");
+    }
     memset(guest+0x200,0,112);
     uint64_t room;
     signal_ctx=0x980;

@@ -18,7 +18,7 @@
 #include "config.h"
 
 enum {
-    RPCN_HEADER = 15, RPCN_PROTOCOL = 32, RPCN_BODY_MAX = 1024 * 1024 + 4096,
+    RPCN_HEADER = 15, RPCN_PROTOCOL = 34, RPCN_BODY_MAX = 1024 * 1024 + 4096,
     RPCN_LOGIN = 0, RPCN_REQUEST_TICKET = 28, RPCN_GET_NETWORK_TIME = 37,
     RPCN_REPLY = 1, RPCN_NOTIFICATION = 2, RPCN_SERVER_INFO = 3,
     RPCN_IO_MS = 5000, RPCN_HEARTBEAT_MS = 5000,
@@ -673,9 +673,15 @@ static int login(RpcnConnection* conn, const RpcnConfig* cfg, RpcnProfile* info)
     unsigned char header[RPCN_HEADER], version[4];
     ULONGLONG deadline = io_deadline(conn);
     if (!read_header(conn, header, deadline) || header[0] != RPCN_SERVER_INFO ||
+        get_le(header + 1, 2) != 0 || get_le(header + 7, 8) != 0 ||
         get_le(header + 3, 4) != RPCN_HEADER + sizeof(version) ||
-        !tls_read(conn, version, sizeof(version), deadline) || get_le(version, 4) != RPCN_PROTOCOL) {
-        fprintf(stderr, "[RPCN] Expected server protocol %u.\n", RPCN_PROTOCOL);
+        !tls_read(conn, version, sizeof(version), deadline)) {
+        fprintf(stderr, "[RPCN] Invalid or incomplete server announcement.\n");
+        return 0;
+    }
+    unsigned actual = (unsigned)get_le(version, sizeof(version));
+    if (actual != RPCN_PROTOCOL) {
+        fprintf(stderr, "[RPCN] Expected server protocol %u, received %u.\n", RPCN_PROTOCOL, actual);
         return 0;
     }
 
