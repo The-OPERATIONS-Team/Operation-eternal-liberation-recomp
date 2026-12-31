@@ -38,21 +38,68 @@ static bool valid_wire_port(const uint8_t* data, int size, uint32_t expected)
     return port == expected;
 }
 
+// Keep the original nested bytes for the range check. Re-serializing the
+// parsed address would silently normalize an overflowing uint32 port.
+static bool helper_address(const uint8_t*& data, int& size)
+{
+    using google::protobuf::internal::WireFormatLite;
+    google::protobuf::io::CodedInputStream in(data, size);
+    const uint8_t* addr = nullptr;
+    int length = 0;
+    while (in.CurrentPosition() < size) {
+        const auto tag = in.ReadTag();
+        if (!tag) return false;
+        if (tag == (np2_structs::MatchingSignalingInfo::kAddrFieldNumber << 3 | 2)) {
+            // Reject ambiguous split addresses rather than merging peers.
+            if (addr || !in.ReadVarintSizeAsInt(&length) || length > size - in.CurrentPosition())
+                return false;
+            addr = data + in.CurrentPosition();
+            if (!in.Skip(length)) return false;
+        } else if (!WireFormatLite::SkipField(&in, tag)) return false;
+    }
+    if (!addr || !length) return false;
+    data = addr;
+    size = length;
+    return true;
+}
+
+static int32_t copy_endpoint(const np2_structs::SignalingAddr& msg, const uint8_t* data,
+                             int size, RpcnProtoEndpoint* out)
+{
+    if (msg.ip().size() != 4) return 0;
+    const auto port = msg.port().value();
+    const auto first = static_cast<uint8_t>(msg.ip()[0]);
+    if (!first || first >= 224 || !port || port > UINT16_MAX ||
+        !valid_wire_port(data, size, port)) return 0;
+    std::memcpy(out->ip, msg.ip().data(), 4);
+    out->port = static_cast<uint16_t>(port);
+    return 1;
+}
+
 static int32_t __cdecl decode_endpoint(const uint8_t* data, uint32_t size,
                                        RpcnProtoEndpoint* out) noexcept
 {
-    if (!data || !out || !size || size > 65536) return 0;
+    if (!data || !out || !size || size > RPCN_NOTIFICATION_MAX) return 0;
     try {
         np2_structs::SignalingAddr msg;
-        if (!msg.ParseFromArray(data, static_cast<int>(size)) || msg.ip().size() != 4)
+        const int n = static_cast<int>(size);
+        if (!msg.ParseFromArray(data, n)) return 0;
+        return copy_endpoint(msg, data, n, out);
+    } catch (...) {
+        return 0;
+    }
+}
+
+static int32_t __cdecl decode_helper(const uint8_t* data, uint32_t size,
+                                    RpcnProtoEndpoint* out) noexcept
+{
+    if (!data || !out || !size || size > RPCN_NOTIFICATION_MAX - 4) return 0;
+    try {
+        np2_structs::MatchingSignalingInfo msg;
+        int n = static_cast<int>(size);
+        if (!msg.ParseFromArray(data, n) || !msg.has_addr() || !helper_address(data, n))
             return 0;
-        const auto port = msg.port().value();
-        const auto first = static_cast<uint8_t>(msg.ip()[0]);
-        if (!first || first >= 224 || !port || port > UINT16_MAX ||
-            !valid_wire_port(data, static_cast<int>(size), port)) return 0;
-        std::memcpy(out->ip, msg.ip().data(), 4);
-        out->port = static_cast<uint16_t>(port);
-        return 1;
+        return copy_endpoint(msg.addr(), data, n, out);
     } catch (...) {
         return 0;
     }
@@ -61,6 +108,6 @@ static int32_t __cdecl decode_endpoint(const uint8_t* data, uint32_t size,
 extern "C" __declspec(dllexport) const RpcnProtoApi* __cdecl
 rpcn_proto_get_api(uint32_t version) noexcept
 {
-    static const RpcnProtoApi api = {RPCN_PROTO_ABI, sizeof(RpcnProtoApi), decode_endpoint};
+    static const RpcnProtoApi api = {RPCN_PROTO_ABI, sizeof(RpcnProtoApi), decode_endpoint, decode_helper};
     return version == RPCN_PROTO_ABI ? &api : nullptr;
 }

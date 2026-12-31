@@ -70,7 +70,7 @@ struct RpcnJob {
 static RpcnJob* job_head;
 static RpcnJob* job_tail;
 
-enum { ROOM_NOTIFICATIONS = 32, ROOM_PACKET_MAX = 65536 };
+enum { ROOM_NOTIFICATIONS = 32, ROOM_PACKET_MAX = RPCN_NOTIFICATION_MAX };
 typedef struct { uint8_t* data; size_t size; unsigned type; } Notification;
 static Notification room_notifications[ROOM_NOTIFICATIONS];
 static unsigned notification_read, notification_count;

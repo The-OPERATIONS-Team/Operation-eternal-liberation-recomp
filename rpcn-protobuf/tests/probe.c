@@ -1,4 +1,5 @@
 #include "rpcn_proto.h"
+#include "fixtures.h"
 #include <windows.h>
 #include <string.h>
 
@@ -21,5 +22,11 @@ int main(int argc, char** argv)
         if (api->decode_endpoint(wire, n, &out) || memcmp(&out, &before, sizeof(out))) return 7;
     if (api->decode_endpoint(NULL, 1, &out) ||
         api->decode_endpoint(wire, sizeof(wire), NULL)) return 8;
+    if (!api->decode_helper(helper_ok, sizeof(helper_ok), &out) ||
+        out.port != 3658 || memcmp(out.ip, wire + 2, 4)) return 9;
+    if (api->decode_helper(NULL, 1, &out) ||
+        api->decode_helper(helper_ok, sizeof(helper_ok), NULL) ||
+        api->decode_helper(helper_ok, sizeof(helper_ok)-1, &out) ||
+        memcmp(&before, &out, sizeof(out))) return 10;
     return 0;
 }

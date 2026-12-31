@@ -32,6 +32,16 @@ fn main() {
         );
     }
     emit(
+        "helper_ok",
+        MatchingSignalingInfo {
+            npid: "TestPeer".to_owned(),
+            addr: Some(SignalingAddr {
+                ip: vec![127, 0, 0, 1],
+                port: wrap(3658),
+            }),
+        },
+    );
+    emit(
         "user_info",
         SetUserInfo {
             server_id: wrap(0),

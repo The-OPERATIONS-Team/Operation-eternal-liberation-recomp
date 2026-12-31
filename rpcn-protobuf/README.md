@@ -1,9 +1,14 @@
 # RPCN 34 Protobuf DLL
 
-This optional Windows x64 module belongs to ACI-CN-Recomp. Stage 02 loads and
-checks ABI 1 before the RPCN worker starts. Only the test probe calls the
-SignalingAddr decoder. Live requests, responses and notifications still use
-the game's C codecs. No configuration changes are needed.
+This optional Windows x64 module belongs to ACI-CN-Recomp. Stage 04 loads
+ABI 2 before the RPCN worker starts. Live command 27 replies (SignalingAddr)
+and notification 12 (MatchingSignalingInfo) use the DLL. Matching2 room
+messages and TUS still use the game's C codecs. Deploy game.exe and
+rpcn-protobuf.dll together. No configuration changes are needed.
+
+If the DLL is missing or incompatible (including ABI 1), signaling uses
+the legacy decoder for the process lifetime. A rejected message does not
+trigger a second decode or network request.
 
 ## Build
 
@@ -60,7 +65,9 @@ routines directly in two C test translation units. The test loads the normal
 DLL for endpoint decoding and a separate proto-oracle.dll for SetUserInfo.
 The latter rebuilds known fields to exercise presence, ordering, embedded
 zeros, size queries and bounded serialization. Neither the oracle nor its
-export is installed. The test never starts an RPCN session.
+export is installed. Stage 04 also checks framed replies and notifications, error paths,
+and SIGN v3 command 7 on a loopback UDP socket. The differential probe
+never starts an RPCN session.
 
 The checked-in header is generated from the same schema using prost 0.14.4.
 Rust is only needed to refresh fixtures. Run from the repository root.

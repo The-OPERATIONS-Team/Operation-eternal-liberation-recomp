@@ -92,7 +92,7 @@ try:
     for _ in range(100):
         logs = [(base/f'{directory.name}.log').read_text() for _, directory in probes]
         if all('datagram peer ready' in output for output in logs):
-            marker = 'Protobuf DLL ABI 1 loaded' if dll else 'rpcn-protobuf.dll unavailable'
+            marker = 'Protobuf DLL ABI 2 loaded' if dll else 'rpcn-protobuf.dll unavailable'
             assert all(marker in output for output in logs), logs
             break
         assert all(proc.poll() is None for proc, _ in probes), '\n'.join(logs)

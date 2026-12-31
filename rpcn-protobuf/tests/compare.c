@@ -13,7 +13,7 @@ static void check_endpoint(const uint8_t* bytes, uint32_t size, uint16_t expecte
     RpcnProtoEndpoint ep = {{9,8,7,6}, 123};
     RpcnProtoEndpoint before = ep;
     assert(api && api == rpcn_proto_load());
-    assert(read_endpoint(&old, (PbView){bytes, size}) == !!expected);
+    assert(legacy_endpoint(&old, (PbView){bytes, size}) == !!expected);
     assert(api->decode_endpoint(bytes, size, &ep) == !!expected);
     if (!expected) {
         assert(!memcmp(&before, &ep, sizeof(ep)));
@@ -42,6 +42,93 @@ static DWORD WINAPI worker(void* param)
     return 0;
 }
 
+static void check_frames(void)
+{
+    const RpcnProtoApi* api = rpcn_proto_load();
+    RpcnProtoEndpoint ep = {{1,2,3,4}, 123};
+    RpcnProtoEndpoint before = ep;
+    for (unsigned i = 0; i < sizeof(helper_ok); ++i) {
+        assert(!api->decode_helper(helper_ok, i, &ep));
+        assert(!memcmp(&ep, &before, sizeof(ep)));
+    }
+    assert(api->decode_helper(helper_ok, sizeof(helper_ok), &ep));
+    assert(ep.port == 3658 && !memcmp(ep.ip, addr_ok + 2, 4));
+    const uint8_t overflow[] = {18,14,10,4,127,0,0,1,18,6,8,0x81,0x80,0x80,0x80,0x10};
+    assert(!api->decode_helper(overflow, sizeof(overflow), &ep));
+
+    for (int helper = 0; helper <= 1; ++helper) {
+        const uint32_t prefix = helper ? 4 : 5;
+        const uint32_t cap = helper ? RPCN_NOTIFICATION_MAX : RPCN_SIGNAL_REPLY_MAX;
+        uint8_t frame[RPCN_NOTIFICATION_MAX + 1] = {0};
+        const uint32_t n = helper ? sizeof(helper_ok) : sizeof(addr_ok);
+        memcpy(frame + prefix - 4, &n, 4);
+        memcpy(frame + prefix, helper ? helper_ok : addr_ok, n);
+        PeerInfo info = {.status=2, .port=33};
+        for (uint32_t i = 0; i < prefix+n; ++i)
+            assert(!read_endpoint(&info, frame, i, helper));
+        assert(info.port == 33 && !info.ip);
+        assert(read_endpoint(&info, frame, prefix+n, helper));
+        assert(info.port == 3658 && info.status == 2 && !memcmp(&info.ip, addr_ok + 2, 4));
+        if (!helper) {
+            frame[0] = 1;
+            assert(!read_endpoint(&info, frame, prefix+n, 0));
+            frame[0] = 0;
+        }
+        for (uint32_t total = cap; total <= cap+1; ++total) {
+            const uint32_t body = total - prefix;
+            memcpy(frame + prefix - 4, &body, 4);
+            PbWriter w = {frame, prefix+n, sizeof(frame)};
+            pb_varint(&w, 122); // unknown length-delimited field
+            pb_varint(&w, total - w.size - (helper ? 3 : 2));
+            assert(w.size == prefix+n+(helper ? 4 : 3));
+            assert(read_endpoint(&info, frame, total, helper) == (total == cap));
+        }
+    }
+
+    // A duplicate address would pass the C fallback. The DLL must reject
+    // the ambiguity without falling back or changing the destination.
+    uint8_t dup[4 + 2*sizeof(helper_ok)] = {2*sizeof(helper_ok)};
+    memcpy(dup + 4, helper_ok, sizeof(helper_ok));
+    memcpy(dup + 4 + sizeof(helper_ok), helper_ok, sizeof(helper_ok));
+    PeerInfo info = {.port=33};
+    assert(!read_endpoint(&info, dup, sizeof(dup), 1) && info.port == 33);
+}
+
+static void check_helper_udp(void)
+{
+    WSADATA wsa;
+    assert(!WSAStartup(MAKEWORD(2,2), &wsa));
+    SOCKET receiver = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    udp = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    assert(receiver != INVALID_SOCKET && udp != INVALID_SOCKET);
+    struct sockaddr_in dst = endpoint(htonl(INADDR_LOOPBACK), 0);
+    int len = sizeof(dst);
+    assert(!bind(receiver, (struct sockaddr*)&dst, len));
+    assert(!getsockname(receiver, (struct sockaddr*)&dst, &len));
+    DWORD timeout = 1000;
+    assert(!setsockopt(receiver, SOL_SOCKET, SO_RCVTIMEO, (const char*)&timeout, sizeof(timeout)));
+    uint16_t port = ntohs(dst.sin_port);
+    uint8_t raw[32], frame[64] = {0};
+    PbWriter addr = {raw, 0, sizeof(raw)}, w = {frame, 4, sizeof(frame)};
+    pb_bytes(&addr, 1, &dst.sin_addr.s_addr, 4);
+    pb_wrapped(&addr, 2, port);
+    pb_bytes(&w, 1, "TestPeer", 8);
+    pb_message(&w, 2, &addr);
+    assert(!w.error);
+    frame[0] = (uint8_t)(w.size - 4);
+    signaling_helper(frame, w.size);
+    uint8_t packet[128];
+    assert(recv(receiver, (char*)packet, sizeof(packet), 0) == 75);
+    assert(!memcmp(packet + 3, "SIGN", 4) && packet[7] == 3 && packet[27] == 7);
+    assert(!memcmp(packet + 31, &dst.sin_addr.s_addr, 4));
+    assert(!memcmp(packet + 35, &port, 2));
+    closesocket(receiver);
+    closesocket(udp);
+    udp = INVALID_SOCKET;
+    WSACleanup();
+    puts("PASS framed lookup and helper, SIGN v3 UDP command 7");
+}
+
 int wmain(int argc, wchar_t** argv)
 {
     assert(argc == 2);
@@ -55,6 +142,8 @@ int wmain(int argc, wchar_t** argv)
     assert(WaitForMultipleObjects(8, threads, TRUE, 30000) == WAIT_OBJECT_0);
     for (int i = 0; i < 8; ++i) CloseHandle(threads[i]);
     CloseHandle(start);
+    check_frames();
+    check_helper_udp();
     // Reverse the field order and cover every representable guest port.
     for (uint32_t port = 0; port <= UINT16_MAX; ++port) {
         uint8_t wire[16];
@@ -92,7 +181,7 @@ int wmain(int argc, wchar_t** argv)
     pb_varint(&large, sizeof(oversized) - 15);
     assert(large.size == 15);
     PeerInfo old = {0};
-    assert(read_endpoint(&old, (PbView){oversized, sizeof(oversized)}));
+    assert(legacy_endpoint(&old, (PbView){oversized, sizeof(oversized)}));
     RpcnProtoEndpoint out;
     assert(!rpcn_proto_load()->decode_endpoint(oversized, sizeof(oversized), &out));
     puts("PASS endpoint, guest net info, concurrent initialization and 8000 decodes");
